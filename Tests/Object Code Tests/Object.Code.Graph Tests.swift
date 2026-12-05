@@ -86,7 +86,7 @@ extension `Object.Code.Graph Tests` {
 
     /// `_f` calls `_g` and `_malloc`; `_g` calls through a register; `_h` calls `_g`; `_k` returns; `_l` calls `_k`.
     static var graph: Object.Code.Graph {
-        get throws {
+        get throws(Object.Code.Error) {
             let first = object(
                 code: [bl, bl, ret, bl, ret],
                 branches: [(0, 4), (4, 5), (12, 4)],

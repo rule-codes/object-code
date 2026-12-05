@@ -15,14 +15,6 @@ extension Object.Code {
 }
 
 extension Object.Code.Unit {
-    enum Site {
-        /// A symbol of the object's symbol table, by index.
-        case symbol(Int)
-        /// An address in the object's `__text`.
-        case address(UInt64)
-        case indirect
-    }
-
     init(object: String, bytes: [UInt8]) throws(Object.Code.Error) {
         let file: Apple.MachO.File
         do { file = try Apple.MachO.File(bytes) } catch { throw .machO(path: object, error) }
