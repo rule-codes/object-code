@@ -76,8 +76,10 @@ extension Object.Code.Graph {
         switch site {
         case .indirect:
             return .indirect
+
         case .address(let address):
             return unit.function(at: address).map { .function(base + $0) } ?? .indirect
+
         case .symbol(let index):
             guard index < unit.file.symbols.count else { return .indirect }
             let symbol = unit.file.symbols[index]
