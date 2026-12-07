@@ -23,7 +23,7 @@ let package = Package(
             name: "Object Code",
             dependencies: [
                 .product(name: "Apple Mach-O", package: "apple-mach-o"),
-                .product(name: "DWARF", package: "dwarfstd-org-dwarf"),
+                .product(name: "Dwarfstd Dwarf", package: "dwarfstd-org-dwarf"),
             ]
         ),
         .testTarget(
