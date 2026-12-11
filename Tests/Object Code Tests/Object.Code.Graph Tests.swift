@@ -175,3 +175,103 @@ extension `Object.Code.Graph Tests`.Test.`Edge Case` {
         #expect(path == "x.o")
     }
 }
+
+extension `Object.Code.Graph Tests`.Test.Unit {
+    @Test
+    func `of several symbols at one address a function takes an external one, else one that is not an assembler label`() throws {
+        let bytes = `Object.Code.Graph Tests`.object(
+            code: [`Object.Code.Graph Tests`.ret, `Object.Code.Graph Tests`.ret],
+            branches: [],
+            symbols: [
+                .init(name: "ltmp0", isExternal: false, section: 1, value: 0),
+                .init(name: "_local", isExternal: false, section: 1, value: 0),
+                .init(name: "Ltmp1", isExternal: false, section: 1, value: 4),
+                .init(name: "_exported", isExternal: true, section: 1, value: 4),
+                .init(name: "_inner", isExternal: false, section: 1, value: 4),
+            ]
+        )
+        let graph = try Object.Code.Graph(reading: [("a.o", bytes)])
+        #expect(graph.functions.map(\.name) == ["_local", "_exported"])
+        #expect(graph.functions.map(\.isExternal) == [false, true])
+    }
+
+    @Test
+    func `a call is a branch relocation, a bl resolved without one, or a branch through a register`() throws {
+        let bytes = `Object.Code.Graph Tests`.object(
+            code: [0x9400_0002, 0xD61F_0100, 0xD61F_081F, `Object.Code.Graph Tests`.ret],
+            branches: [],
+            symbols: [
+                .init(name: "_a", isExternal: true, section: 1, value: 0),
+                .init(name: "_b", isExternal: true, section: 1, value: 8),
+            ]
+        )
+        let graph = try Object.Code.Graph(reading: [("a.o", bytes)])
+        #expect(graph.functions[0].calls.map(\.target) == [.function(1), .indirect])
+        #expect(graph.functions[1].calls.map(\.target) == [.indirect])
+        #expect(Object.Code.Allocation.verdicts(of: graph) == [.unknown, .unknown])
+    }
+
+    @Test
+    func `a call to an exported symbol resolves to the first object in the input that defines it`() throws {
+        func definer() -> [UInt8] {
+            `Object.Code.Graph Tests`.object(
+                code: [`Object.Code.Graph Tests`.ret],
+                branches: [],
+                symbols: [.init(name: "_shared", isExternal: true, section: 1, value: 0)]
+            )
+        }
+        let caller = `Object.Code.Graph Tests`.object(
+            code: [`Object.Code.Graph Tests`.bl, `Object.Code.Graph Tests`.ret],
+            branches: [(0, 1)],
+            symbols: [
+                .init(name: "_caller", isExternal: true, section: 1, value: 0),
+                .init(name: "_shared", isExternal: true, section: 0, value: 0),
+            ]
+        )
+        let graph = try Object.Code.Graph(reading: [("caller.o", caller), ("first.o", definer()), ("second.o", definer())])
+        #expect(graph.functions[0].calls.map(\.target) == [.function(1)])
+        #expect(graph.functions[1].object == "first.o")
+    }
+
+    @Test
+    func `a function allocates when a call reaches an allocating callee, is unknown when a call reaches the unknown, and is otherwise clean`() {
+        func call(_ target: Object.Code.Call.Target, at address: UInt64) -> Object.Code.Call {
+            Object.Code.Call(target: target, address: address, line: nil)
+        }
+        let allocation = call(.external("_malloc"), at: 1)
+        let toAllocator = call(.function(0), at: 2)
+        let opaque = call(.indirect, at: 3)
+        let graph = Object.Code.Graph(functions: [
+            Object.Code.Function(name: "allocator", object: "a.o", isExternal: false, calls: [allocation]),
+            Object.Code.Function(name: "caller", object: "a.o", isExternal: false, calls: [opaque, toAllocator]),
+            Object.Code.Function(name: "opaque", object: "a.o", isExternal: false, calls: [opaque]),
+            Object.Code.Function(name: "reaching", object: "a.o", isExternal: false, calls: [call(.function(2), at: 4)]),
+            Object.Code.Function(name: "plain", object: "a.o", isExternal: false, calls: [call(.external("_memcpy"), at: 5)]),
+        ])
+        #expect(
+            Object.Code.Allocation.verdicts(of: graph) == [
+                .allocates([allocation]), .allocates([toAllocator]), .unknown, .unknown, .clean,
+            ]
+        )
+    }
+}
+
+extension `Object.Code.Graph Tests`.Test.`Edge Case` {
+    @Test
+    func `a line table that cannot be read is refused with its path`() {
+        let bytes = `Object.Code.Graph Tests`.object(
+            code: [`Object.Code.Graph Tests`.ret],
+            branches: [],
+            symbols: [.init(name: "_a", isExternal: true, section: 1, value: 0)],
+            lines: `Object.Code.Graph Tests`.le(64, 4) + `Object.Code.Graph Tests`.le(4, 2)
+        )
+        let result = Result { () throws(Object.Code.Error) in
+            try Object.Code.Graph(reading: [("broken.o", bytes)])
+        }
+        guard case .failure(.dwarf(let path, _)) = result else {
+            Issue.record("expected a DWARF error")
+            return
+        }
+        #expect(path == "broken.o")
+    }
+}
