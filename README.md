@@ -1,14 +1,37 @@
 # object-code
 
-Use this package when you need to know what compiled Swift or C code calls, and which of its functions can reach a heap allocation, and import the `Object Code` product, whose types live under `Object.Code`. `Object.Code.Graph(reading:)` takes the bytes of a set of arm64 Mach-O object files, such as every `.o` of a release build, and gives each function with its calls: to another function of the set, to a symbol outside it, or through a register. Each call carries the source line the DWARF line table gives it. `Object.Code.Allocation.verdicts(of:)` then says of every function whether it allocates, through which of its calls, whether no allocation call is found, or whether that is unknown because a call leaves what the graph can see. `Object.Code.Hop.verdicts(of:)` says the same of executor changes: whether a function switches executor (`swift_task_switch`), starts a task (`swift_task_create`, an `async let`), neither, or whether that is unknown. Build with debug information (`-g`) to get lines; a release build of a Swift package has it.
+Functions, calls and source lines of compiled object files, and which functions can reach a heap allocation.
 
-## Laws
+Class: composition.
 
-- A function is the code from a symbol defined in `__TEXT,__text` to the next one. Of several symbols at one address it takes an external one, else one that is not an assembler label.
-- A call is an `ARM64_RELOC_BRANCH26` relocation (a `bl`, or a `b` that is a tail call), a `bl` the assembler resolved without one, or a branch through a register: `blr`, `br` and their authenticated forms. A `br` is also how a jump table is reached, so it makes a function unknown when it may be clean.
-- A call to an exported symbol resolves to the first object in the input that defines it; a call to a symbol only its own object defines resolves there, so two objects' private functions of one name stay apart. Anything else is `.external` with its name.
-- A call's line is the line table's row at or before its address. Where that row has line 0, code the compiler made without a line, it is the last line before it in the same function.
-- A function allocates when one of its calls reaches an allocating callee, directly or through functions of the graph. It is unknown when it does not, but one of its calls reaches a branch through a register or a callee the table calls unknown. Otherwise no allocation call is found. The verdict is about calls in the code: a path that never runs, or a growth that finds room, still counts, so it is an upper bound on what a run allocates.
-- `Object.Code.Allocation.callee(_:)` classifies a symbol outside the graph by `Object.Code.Allocation.Table`. Its allocating C and runtime entry points allocate. The rest of the Swift runtime is clean, except what runs code it is handed, such as `swift_once`. A C function is clean only when the table names it. In the standard library a dispatch thunk, a function that takes a closure and the coding containers are unknown; a name with one of the allocating fragments, other than a `deallocate`, allocates; any other standard library call is taken as clean. A Swift function of another module is unknown. The tables were drawn from the calls of the fleet's release builds.
-- `Object.Code.Hop.callee(_:)` classifies a symbol outside the graph: `swift_task_switch` switches; `swift_task_create`, `swift_asyncLet_begin` and `swift_asyncLet_start` spawn; the runtime entry points that run code they are handed are unknown; the rest of the runtime and every C function are clean. In the standard library a dispatch thunk and a function that takes a closure are unknown, and any other call is clean. A Swift function of another module is unknown. A switch outranks a spawn: a function that can do both is said to switch.
-- A file that is not a 64-bit Mach-O file is refused with `Object.Code.Error.machO(path:_:)`, and a line table that cannot be read with `Object.Code.Error.dwarf(path:_:)`. ELF objects are not read yet.
+## Products
+
+- `Object Code` (library)
+
+## Platforms
+
+- macOS 27
+- iOS 27
+- tvOS 27
+- watchOS 27
+- visionOS 27
+
+## Interface
+
+### Object_Code
+
+- `Object` (enum)
+- `Object.Code` (enum)
+- `Object.Code.Allocation` (enum)
+- `Object.Code.Allocation.Callee` (enum)
+- `Object.Code.Allocation.Table` (enum)
+- `Object.Code.Allocation.Verdict` (enum)
+- `Object.Code.Call` (struct)
+- `Object.Code.Call.Target` (enum)
+- `Object.Code.Error` (enum)
+- `Object.Code.Function` (struct)
+- `Object.Code.Graph` (struct)
+- `Object.Code.Hop` (enum)
+- `Object.Code.Hop.Callee` (enum)
+- `Object.Code.Hop.Verdict` (enum)
+- `Object.Code.Line` (struct)

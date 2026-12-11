@@ -2,13 +2,10 @@ internal import Apple_Mach_O
 internal import Dwarfstd_Dwarf
 
 extension Object.Code {
-    /// One object file read on its own: its functions and their call sites, before calls between objects resolve.
     internal struct Unit {
         let object: String
         let file: Apple.MachO.File
-        /// The functions, sorted by address: a name, whether it is external, and the range of its code.
         let functions: [(name: String, isExternal: Bool, start: UInt64, end: UInt64)]
-        /// The call sites: the function that holds it, its address and its target.
         let sites: [(function: Int, address: UInt64, target: Site)]
         let lines: Lines
     }
@@ -44,7 +41,6 @@ extension Object.Code.Unit {
         }
     }
 
-    /// The index of the function whose code holds `address`.
     func function(at address: UInt64) -> Int? {
         Self.function(in: functions, at: address)
     }
@@ -63,8 +59,6 @@ extension Object.Code.Unit {
         return low - 1
     }
 
-    /// The symbols defined in `__text`, one function for each address; of several names at one address, an external
-    /// one, else one that is not an assembler label.
     private static func functions(
         of file: Apple.MachO.File,
         section: Int,
@@ -86,8 +80,6 @@ extension Object.Code.Unit {
         }
     }
 
-    /// The calls in `__text`: each `ARM64_RELOC_BRANCH26` relocation, each `bl` the assembler resolved itself, and
-    /// each branch through a register.
     private static func sites(
         of file: Apple.MachO.File,
         text: Apple.MachO.Section,
@@ -131,7 +123,6 @@ extension Object.Code.Unit {
         return sites.sorted { $0.address < $1.address }
     }
 
-    /// `blr`, `br`, and their authenticated forms `blraa`, `blrab`, `braa`, `brab` and the `…z` variants.
     static func isIndirect(_ instruction: UInt32) -> Bool {
         let plain = instruction & 0xFFDF_FC1F
         let authenticated = instruction & 0xFEDF_F800

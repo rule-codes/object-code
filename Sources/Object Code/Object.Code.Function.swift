@@ -1,11 +1,7 @@
 extension Object.Code {
-    /// A function of an object file: the code from its symbol to the next symbol of its section.
-    public struct Function: Sendable, Hashable {
-        /// Its symbol, as the object names it (`_$s…` for Swift).
+    @frozen public struct Function: Sendable, Hashable {
         public let name: String
-        /// The label the object was given, such as its path.
         public let object: String
-        /// Whether other objects can call it (`N_EXT`).
         public let isExternal: Bool
         public let calls: [Call]
 

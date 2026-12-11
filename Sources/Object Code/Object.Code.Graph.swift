@@ -1,9 +1,7 @@
 internal import Apple_Mach_O
 
 extension Object.Code {
-    /// The functions of a set of object files, with every call resolved to a function of the set where one defines
-    /// its target.
-    public struct Graph: Sendable, Hashable {
+    @frozen public struct Graph: Sendable, Hashable {
         public let functions: [Function]
 
         public init(functions: [Function]) {
@@ -13,13 +11,6 @@ extension Object.Code {
 }
 
 extension Object.Code.Graph {
-    /// Reads every object file and resolves its calls across all of them.
-    ///
-    /// A call to a symbol that an object defines and exports resolves to that function wherever it is; a call to a
-    /// symbol that only its own object defines resolves within that object. Of two objects that export one name,
-    /// the first in `objects` wins.
-    ///
-    /// - Parameter objects: each object file's label, such as its path, and its bytes.
     public init(reading objects: [(label: String, bytes: [UInt8])]) throws(Object.Code.Error) {
         var units: [Object.Code.Unit] = []
         units.reserveCapacity(objects.count)

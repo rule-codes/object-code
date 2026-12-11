@@ -1,9 +1,7 @@
 internal import Dwarfstd_Dwarf
 
 extension Object.Code {
-    /// The line tables of one object file, to look up the source line of an address.
     internal struct Lines {
-        /// Each sequence: its first address, the address after it, and its rows sorted by address.
         let sequences: [(start: UInt64, end: UInt64, rows: [(address: UInt64, line: Line?)])]
     }
 }
@@ -27,8 +25,6 @@ extension Object.Code.Lines {
         self.sequences = sequences
     }
 
-    /// The line of the last row at or before `address` in the sequence that holds it. A row of line 0, code the
-    /// compiler made without a line, gives the line of the last row before it at or after `start`.
     func line(at address: UInt64, from start: UInt64) -> Object.Code.Line? {
         guard let sequence = sequences.first(where: { $0.start <= address && address < $0.end }) else { return nil }
         var low = 0

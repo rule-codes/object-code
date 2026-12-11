@@ -1,7 +1,5 @@
 extension Object.Code {
-    /// A place in a source file.
-    public struct Line: Sendable, Hashable {
-        /// The file's path as the line table gives it: its directory and its name.
+    @frozen public struct Line: Sendable, Hashable {
         public let file: String
         public let line: UInt64
         public let column: UInt64

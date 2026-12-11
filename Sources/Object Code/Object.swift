@@ -1,2 +1,1 @@
-/// What a compiler produces and a linker consumes.
-public enum Object {}
+@frozen public enum Object {}

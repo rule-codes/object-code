@@ -1,10 +1,8 @@
 extension Object.Code.Allocation {
-    /// The names `callee(_:)` reads, drawn from the calls of the fleet's release builds.
-    public enum Table {}
+    @frozen public enum Table {}
 }
 
 extension Object.Code.Allocation.Table {
-    /// C library and Swift runtime entry points that allocate on the heap.
     public static let allocating: Set<String> = [
         "malloc", "calloc", "realloc", "reallocf", "valloc", "posix_memalign", "aligned_alloc",
         "malloc_zone_malloc", "malloc_zone_calloc", "malloc_zone_realloc", "malloc_zone_memalign", "malloc_zone_valloc",
@@ -16,8 +14,6 @@ extension Object.Code.Allocation.Table {
         "swift_bufferAllocate", "swift_coroFrameAlloc", "swift_task_alloc",
     ]
 
-    /// Swift runtime entry points that run code the caller hands them: a global's initializer, a key path's
-    /// accessors, a task's body, or the conversions of a dynamic cast.
     public static let running: Set<String> = [
         "swift_once", "swift_getAtKeyPath", "swift_setAtWritableKeyPath", "swift_setAtReferenceWritableKeyPath",
         "swift_modifyAtWritableKeyPath", "swift_modifyAtReferenceWritableKeyPath", "swift_task_create",
@@ -25,7 +21,6 @@ extension Object.Code.Allocation.Table {
         "dispatch_once_f",
     ]
 
-    /// C library functions that do not allocate.
     public static let clean: Set<String> = [
         "memcpy", "memmove", "memset", "memcmp", "bzero", "__bzero", "memchr", "strlen", "strnlen", "strcmp",
         "strncmp", "strcpy", "strncpy", "strncat", "strchr", "strrchr", "free", "malloc_size", "malloc_usable_size",
@@ -44,7 +39,6 @@ extension Object.Code.Allocation.Table {
         "uuid_unparse_lower", "uuid_unparse_upper", "getlogin_r",
     ]
 
-    /// The functions of the C mathematics library, in `double` and `float`.
     public static let mathematics: Set<String> = {
         let names = [
             "sin", "cos", "tan", "asin", "acos", "atan", "atan2", "sinh", "cosh", "tanh", "asinh", "acosh", "atanh",
@@ -54,7 +48,6 @@ extension Object.Code.Allocation.Table {
         return Set(names + names.map { $0 + "f" })
     }()
 
-    /// Fragments of a standard library symbol that mark an allocation: a buffer it creates, grows or copies.
     public static let allocatingFragments: [String] = [
         "8allocate", "_allocateUninitialized", "_allocateBufferUninitialized", "15reserveCapacity", "6appendyy",
         "6append10contentsOf", "06appendC0", "4growyySiF", "6resize8original", "4copy8original",
@@ -66,7 +59,6 @@ extension Object.Code.Allocation.Table {
         "SSySSxcs25LosslessStringConvertible", "5print_9separator", "15_print_unlocked",
     ]
 
-    /// Fragments of a standard library symbol whose calls go through an existential the caller does not see.
     public static let unknownFragments: [String] = [
         "KeyedEncodingContainer", "KeyedDecodingContainer", "UnkeyedEncodingContainer", "UnkeyedDecodingContainer",
         "SingleValueEncodingContainer", "SingleValueDecodingContainer", "13DecodingError", "13EncodingError",

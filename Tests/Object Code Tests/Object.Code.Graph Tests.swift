@@ -15,7 +15,6 @@ extension `Object.Code.Graph Tests` {
     struct Symbol {
         let name: String
         let isExternal: Bool
-        /// 1 for `__text`, 0 for undefined.
         let section: UInt8
         let value: UInt64
     }
@@ -29,8 +28,6 @@ extension `Object.Code.Graph Tests` {
         return utf8 + [UInt8](repeating: 0, count: 16 - utf8.count)
     }
 
-    /// An arm64 object file: `__text` of `code`, its `ARM64_RELOC_BRANCH26` relocations as (offset, symbol index),
-    /// the symbols, and `__debug_line` when `lines` is given.
     static func object(code: [UInt32], branches: [(offset: UInt32, symbol: UInt32)], symbols: [Symbol], lines: [UInt8] = []) -> [UInt8] {
         let sections = lines.isEmpty ? 1 : 2
         let commands = 72 + 80 * sections + 24
@@ -75,7 +72,6 @@ extension `Object.Code.Graph Tests` {
     static let blr: UInt32 = 0xD63F_0100
     static let blraaz: UInt32 = 0xD63F_091F
 
-    /// A version 4 line program over `__text`: line 10 at 0, line 0 at 4, and the end of the sequence at 12.
     static var lines: [UInt8] {
         let tables = Array("src".utf8) + [0, 0] + Array("a.swift".utf8) + [0, 1, 0, 0, 0]
         let header: [UInt8] = [4, 1, 1, 0xFB, 14, 13, 0, 1, 1, 1, 1, 0, 0, 0, 1, 0, 0, 1] + tables
@@ -84,7 +80,6 @@ extension `Object.Code.Graph Tests` {
         return le(UInt64(body.count), 4) + body
     }
 
-    /// `_f` calls `_g` and `_malloc`; `_g` calls through a register; `_h` calls `_g`; `_k` returns; `_l` calls `_k`.
     static var graph: Object.Code.Graph {
         get throws(Object.Code.Error) {
             let first = object(
