@@ -6,9 +6,7 @@ extension Object.Code.Hop {
     public static func verdicts(of graph: Object.Code.Graph) -> [Verdict] {
         let functions = graph.functions
         var callers = [[Int]](repeating: [], count: functions.count)
-        var switches = [Bool](repeating: false, count: functions.count)
-        var spawns = [Bool](repeating: false, count: functions.count)
-        var unknown = [Bool](repeating: false, count: functions.count)
+        var marks = [Marks](repeating: [], count: functions.count)
         for (index, function) in functions.enumerated() {
             for call in function.calls {
                 switch call.target {
@@ -17,47 +15,58 @@ extension Object.Code.Hop {
 
                 case .external(let symbol):
                     switch callee(symbol) {
-                    case .switches: switches[index] = true
-                    case .spawns: spawns[index] = true
-                    case .unknown: unknown[index] = true
+                    case .switches: marks[index].insert(.switches)
+                    case .spawns: marks[index].insert(.spawns)
+                    case .unknown: marks[index].insert(.unknown)
                     case .clean: break
                     }
 
                 case .indirect:
-                    unknown[index] = true
+                    marks[index].insert(.unknown)
                 }
             }
         }
-        spread(&switches, through: callers)
-        spread(&spawns, through: callers)
-        spread(&unknown, through: callers)
+        spread(&marks, through: callers)
         return functions.indices.map { index in
             let calls = functions[index].calls
-            if switches[index] {
-                return .switches(calls.filter { reaches($0, .switches, switches) })
+            if marks[index].contains(.switches) {
+                return .switches(calls.filter { reaches($0, .switches, marks) })
             }
-            if spawns[index] {
-                return .spawns(calls.filter { reaches($0, .spawns, spawns) })
+            if marks[index].contains(.spawns) {
+                return .spawns(calls.filter { reaches($0, .spawns, marks) })
             }
-            return unknown[index] ? .unknown : .clean
+            return marks[index].contains(.unknown) ? .unknown : .clean
         }
     }
 
-    private static func reaches(_ call: Object.Code.Call, _ kind: Callee, _ marked: [Bool]) -> Bool {
+    private static func reaches(_ call: Object.Code.Call, _ kind: Callee, _ marks: [Marks]) -> Bool {
         switch call.target {
-        case .function(let callee): marked[callee]
+        case .function(let callee): marks[callee].contains(kind == .switches ? .switches : .spawns)
         case .external(let symbol): callee(symbol) == kind
         case .indirect: false
         }
     }
 
-    private static func spread(_ marked: inout [Bool], through callers: [[Int]]) {
-        var pending = marked.indices.filter { marked[$0] }
+    private static func spread(_ marks: inout [Marks], through callers: [[Int]]) {
+        var pending = marks.indices.filter { !marks[$0].isEmpty }
         while let function = pending.popLast() {
-            for caller in callers[function] where !marked[caller] {
-                marked[caller] = true
+            let carried = marks[function]
+            for caller in callers[function] where !marks[caller].isSuperset(of: carried) {
+                marks[caller].formUnion(carried)
                 pending.append(caller)
             }
         }
     }
+}
+
+extension Object.Code.Hop {
+    fileprivate struct Marks: OptionSet {
+        let rawValue: UInt8
+    }
+}
+
+extension Object.Code.Hop.Marks {
+    static let switches = Self(rawValue: 1 << 0)
+    static let spawns = Self(rawValue: 1 << 1)
+    static let unknown = Self(rawValue: 1 << 2)
 }
