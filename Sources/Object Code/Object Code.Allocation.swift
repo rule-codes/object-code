@@ -1,9 +1,9 @@
-extension Object.Code {
+extension `Object Code` {
     @frozen public enum Allocation {}
 }
 
-extension Object.Code.Allocation {
-    public static func verdicts(of graph: Object.Code.Graph) -> [Verdict] {
+extension `Object Code`.Allocation {
+    public static func verdicts(of graph: `Object Code`.Graph) -> [Verdict] {
         let functions = graph.functions
         var callers = [[Int]](repeating: [], count: functions.count)
         var allocates = [Bool](repeating: false, count: functions.count)

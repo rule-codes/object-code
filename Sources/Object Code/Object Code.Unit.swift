@@ -1,7 +1,7 @@
 internal import Apple_Mach_O
 internal import Dwarfstd_Dwarf
 
-extension Object.Code {
+extension `Object Code` {
     internal struct Unit {
         let object: String
         let file: Apple.MachO.File
@@ -11,8 +11,8 @@ extension Object.Code {
     }
 }
 
-extension Object.Code.Unit {
-    init(object: String, bytes: [UInt8]) throws(Object.Code.Error) {
+extension `Object Code`.Unit {
+    init(object: String, bytes: [UInt8]) throws(`Object Code`.Error) {
         let file: Apple.MachO.File
         do { file = try Apple.MachO.File(bytes) } catch { throw .machO(path: object, error) }
         self.object = object
@@ -20,7 +20,7 @@ extension Object.Code.Unit {
         guard let index = file.sections.firstIndex(where: { $0.name == "__text" && $0.segment == "__TEXT" }) else {
             self.functions = []
             self.sites = []
-            self.lines = Object.Code.Lines([])
+            self.lines = `Object Code`.Lines([])
             return
         }
         let text = file.sections[index]
@@ -29,7 +29,7 @@ extension Object.Code.Unit {
         self.sites = Self.sites(of: file, text: text, functions: functions)
         func dwarf(_ name: String) -> [UInt8] { file.section(name, in: "__DWARF").map { Array(file.contents(of: $0)) } ?? [] }
         do {
-            self.lines = Object.Code.Lines(
+            self.lines = `Object Code`.Lines(
                 try Dwarfstd.DWARF.Line.Program.all(
                     in: dwarf("__debug_line"),
                     lineStrings: dwarf("__debug_line_str"),

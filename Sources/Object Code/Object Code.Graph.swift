@@ -1,6 +1,6 @@
 internal import Apple_Mach_O
 
-extension Object.Code {
+extension `Object Code` {
     @frozen public struct Graph: Sendable, Hashable {
         public let functions: [Function]
 
@@ -10,12 +10,12 @@ extension Object.Code {
     }
 }
 
-extension Object.Code.Graph {
-    public init(reading objects: [(label: String, bytes: [UInt8])]) throws(Object.Code.Error) {
-        var units: [Object.Code.Unit] = []
+extension `Object Code`.Graph {
+    public init(reading objects: [(label: String, bytes: [UInt8])]) throws(`Object Code`.Error) {
+        var units: [`Object Code`.Unit] = []
         units.reserveCapacity(objects.count)
         for object in objects {
-            units.append(try Object.Code.Unit(object: object.label, bytes: object.bytes))
+            units.append(try `Object Code`.Unit(object: object.label, bytes: object.bytes))
         }
         var bases: [Int] = []
         var exported: [String: Int] = [:]
@@ -27,7 +27,7 @@ extension Object.Code.Graph {
             }
             total += unit.functions.count
         }
-        var functions: [Object.Code.Function] = []
+        var functions: [`Object Code`.Function] = []
         functions.reserveCapacity(total)
         for (position, unit) in units.enumerated() {
             let base = bases[position]
@@ -39,12 +39,12 @@ extension Object.Code.Graph {
             for (offset, function) in unit.functions.enumerated() {
                 let sites = calls[offset] ?? []
                 functions.append(
-                    Object.Code.Function(
+                    `Object Code`.Function(
                         name: function.name,
                         object: unit.object,
                         isExternal: function.isExternal,
                         calls: sites.map { site in
-                            Object.Code.Call(
+                            `Object Code`.Call(
                                 target: Self.resolve(site.target, in: unit, base: base, local: local, exported: exported),
                                 address: site.address,
                                 line: unit.lines.line(at: site.address, from: function.start)
@@ -58,12 +58,12 @@ extension Object.Code.Graph {
     }
 
     private static func resolve(
-        _ site: Object.Code.Unit.Site,
-        in unit: Object.Code.Unit,
+        _ site: `Object Code`.Unit.Site,
+        in unit: `Object Code`.Unit,
         base: Int,
         local: [String: Int],
         exported: [String: Int]
-    ) -> Object.Code.Call.Target {
+    ) -> `Object Code`.Call.Target {
         switch site {
         case .indirect:
             return .indirect

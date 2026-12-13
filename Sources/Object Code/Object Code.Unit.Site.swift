@@ -1,4 +1,4 @@
-extension Object.Code.Unit {
+extension `Object Code`.Unit {
     enum Site {
         case symbol(Int)
         case address(UInt64)

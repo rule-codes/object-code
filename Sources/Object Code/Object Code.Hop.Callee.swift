@@ -1,4 +1,4 @@
-extension Object.Code.Hop {
+extension `Object Code`.Hop {
     @frozen public enum Callee: Sendable, Hashable {
         case switches
         case spawns
@@ -7,7 +7,7 @@ extension Object.Code.Hop {
     }
 }
 
-extension Object.Code.Hop {
+extension `Object Code`.Hop {
     public static func callee(_ symbol: String) -> Callee {
         let name = symbol.hasPrefix("_") ? String(symbol.dropFirst()) : symbol
         if name.hasPrefix("$s") {
@@ -17,7 +17,7 @@ extension Object.Code.Hop {
         }
         if name == "swift_task_switch" { return .switches }
         if spawning.contains(name) { return .spawns }
-        if Object.Code.Allocation.Table.running.contains(name), !spawning.contains(name) { return .unknown }
+        if `Object Code`.Allocation.Table.running.contains(name), !spawning.contains(name) { return .unknown }
         return .clean
     }
 

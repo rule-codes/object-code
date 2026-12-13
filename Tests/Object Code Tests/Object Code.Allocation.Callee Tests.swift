@@ -1,18 +1,18 @@
 import Object_Code
 import Testing
 
-enum `Object.Code.Allocation.Callee Tests` {}
+enum `Object Code.Allocation.Callee Tests` {}
 
-extension `Object.Code.Allocation.Callee Tests` {
+extension `Object Code.Allocation.Callee Tests` {
     @Suite
     struct Test {
         @Suite struct Unit {}
     }
 }
 
-extension `Object.Code.Allocation.Callee Tests`.Test.Unit {
+extension `Object Code.Allocation.Callee Tests`.Test.Unit {
     @Test(arguments: [
-        ("_malloc", Object.Code.Allocation.Callee.allocates),
+        ("_malloc", `Object Code`.Allocation.Callee.allocates),
         ("_swift_allocObject", .allocates),
         ("__Znwm", .allocates),
         ("_$sSa15reserveCapacityyySiF", .allocates),
@@ -32,7 +32,7 @@ extension `Object.Code.Allocation.Callee Tests`.Test.Unit {
         ("_frobnicate", .unknown),
         ("malloc", .allocates),
     ])
-    func `a symbol outside the graph is classified by its name`(symbol: String, expected: Object.Code.Allocation.Callee) {
-        #expect(Object.Code.Allocation.callee(symbol) == expected)
+    func `a symbol outside the graph is classified by its name`(symbol: String, expected: `Object Code`.Allocation.Callee) {
+        #expect(`Object Code`.Allocation.callee(symbol) == expected)
     }
 }

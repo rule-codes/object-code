@@ -1,9 +1,9 @@
 import Object_Code
 import Testing
 
-enum `Object.Code.Graph Tests` {}
+enum `Object Code.Graph Tests` {}
 
-extension `Object.Code.Graph Tests` {
+extension `Object Code.Graph Tests` {
     @Suite
     struct Test {
         @Suite struct Unit {}
@@ -11,7 +11,7 @@ extension `Object.Code.Graph Tests` {
     }
 }
 
-extension `Object.Code.Graph Tests` {
+extension `Object Code.Graph Tests` {
     struct Symbol {
         let name: String
         let isExternal: Bool
@@ -80,8 +80,8 @@ extension `Object.Code.Graph Tests` {
         return le(UInt64(body.count), 4) + body
     }
 
-    static var graph: Object.Code.Graph {
-        get throws(Object.Code.Error) {
+    static var graph: `Object Code`.Graph {
+        get throws(`Object Code`.Error) {
             let first = object(
                 code: [bl, bl, ret, bl, ret],
                 branches: [(0, 4), (4, 5), (12, 4)],
@@ -104,15 +104,15 @@ extension `Object.Code.Graph Tests` {
                     Symbol(name: "_l", isExternal: true, section: 1, value: 12),
                 ]
             )
-            return try Object.Code.Graph(reading: [("first.o", first), ("second.o", second)])
+            return try `Object Code`.Graph(reading: [("first.o", first), ("second.o", second)])
         }
     }
 }
 
-extension `Object.Code.Graph Tests`.Test.Unit {
+extension `Object Code.Graph Tests`.Test.Unit {
     @Test
     func `functions are read from both objects and calls resolve across them`() throws {
-        let graph = try `Object.Code.Graph Tests`.graph
+        let graph = try `Object Code.Graph Tests`.graph
         #expect(graph.functions.map(\.name) == ["_f", "_h", "_private", "_g", "_k", "_l"])
         #expect(graph.functions.map(\.object) == ["first.o", "first.o", "first.o", "second.o", "second.o", "second.o"])
         #expect(graph.functions[0].calls.map(\.target) == [.function(3), .external("_malloc")])
@@ -123,16 +123,16 @@ extension `Object.Code.Graph Tests`.Test.Unit {
 
     @Test
     func `a call takes its line, or the line before it when the compiler gave it none`() throws {
-        let graph = try `Object.Code.Graph Tests`.graph
-        let line = Object.Code.Line(file: "src/a.swift", line: 10, column: 0)
+        let graph = try `Object Code.Graph Tests`.graph
+        let line = `Object Code`.Line(file: "src/a.swift", line: 10, column: 0)
         #expect(graph.functions[0].calls.map(\.line) == [line, line])
         #expect(graph.functions[3].calls.map(\.line) == [nil])
     }
 
     @Test
     func `the verdicts follow the calls`() throws {
-        let graph = try `Object.Code.Graph Tests`.graph
-        let verdicts = Object.Code.Allocation.verdicts(of: graph)
+        let graph = try `Object Code.Graph Tests`.graph
+        let verdicts = `Object Code`.Allocation.verdicts(of: graph)
         #expect(verdicts[0] == .allocates([graph.functions[0].calls[1]]))
         #expect(verdicts[1] == .unknown)
         #expect(verdicts[2] == .clean)
@@ -142,31 +142,31 @@ extension `Object.Code.Graph Tests`.Test.Unit {
     }
 }
 
-extension `Object.Code.Graph Tests`.Test.`Edge Case` {
+extension `Object Code.Graph Tests`.Test.`Edge Case` {
     @Test
     func `a local symbol resolves within its own object only`() throws {
-        let caller = `Object.Code.Graph Tests`.object(
-            code: [`Object.Code.Graph Tests`.bl, `Object.Code.Graph Tests`.ret, `Object.Code.Graph Tests`.ret],
+        let caller = `Object Code.Graph Tests`.object(
+            code: [`Object Code.Graph Tests`.bl, `Object Code.Graph Tests`.ret, `Object Code.Graph Tests`.ret],
             branches: [(0, 1)],
             symbols: [
                 .init(name: "_a", isExternal: true, section: 1, value: 0),
                 .init(name: "_helper", isExternal: false, section: 1, value: 8),
             ]
         )
-        let other = `Object.Code.Graph Tests`.object(
-            code: [`Object.Code.Graph Tests`.blr, `Object.Code.Graph Tests`.ret],
+        let other = `Object Code.Graph Tests`.object(
+            code: [`Object Code.Graph Tests`.blr, `Object Code.Graph Tests`.ret],
             branches: [],
             symbols: [.init(name: "_helper", isExternal: false, section: 1, value: 0)]
         )
-        let graph = try Object.Code.Graph(reading: [("other.o", other), ("caller.o", caller)])
+        let graph = try `Object Code`.Graph(reading: [("other.o", other), ("caller.o", caller)])
         #expect(graph.functions[1].calls.map(\.target) == [.function(2)])
-        #expect(Object.Code.Allocation.verdicts(of: graph)[1] == .clean)
+        #expect(`Object Code`.Allocation.verdicts(of: graph)[1] == .clean)
     }
 
     @Test
     func `a file that is not Mach-O is refused with its path`() {
-        let result = Result { () throws(Object.Code.Error) in
-            try Object.Code.Graph(reading: [("x.o", [0x7F, 0x45, 0x4C, 0x46, 2, 1, 1, 0])])
+        let result = Result { () throws(`Object Code`.Error) in
+            try `Object Code`.Graph(reading: [("x.o", [0x7F, 0x45, 0x4C, 0x46, 2, 1, 1, 0])])
         }
         guard case .failure(.machO(let path, _)) = result else {
             Issue.record("expected a Mach-O error")
@@ -176,11 +176,11 @@ extension `Object.Code.Graph Tests`.Test.`Edge Case` {
     }
 }
 
-extension `Object.Code.Graph Tests`.Test.Unit {
+extension `Object Code.Graph Tests`.Test.Unit {
     @Test
     func `of several symbols at one address a function takes an external one, else one that is not an assembler label`() throws {
-        let bytes = `Object.Code.Graph Tests`.object(
-            code: [`Object.Code.Graph Tests`.ret, `Object.Code.Graph Tests`.ret],
+        let bytes = `Object Code.Graph Tests`.object(
+            code: [`Object Code.Graph Tests`.ret, `Object Code.Graph Tests`.ret],
             branches: [],
             symbols: [
                 .init(name: "ltmp0", isExternal: false, section: 1, value: 0),
@@ -190,83 +190,83 @@ extension `Object.Code.Graph Tests`.Test.Unit {
                 .init(name: "_inner", isExternal: false, section: 1, value: 4),
             ]
         )
-        let graph = try Object.Code.Graph(reading: [("a.o", bytes)])
+        let graph = try `Object Code`.Graph(reading: [("a.o", bytes)])
         #expect(graph.functions.map(\.name) == ["_local", "_exported"])
         #expect(graph.functions.map(\.isExternal) == [false, true])
     }
 
     @Test
     func `a call is a branch relocation, a bl resolved without one, or a branch through a register`() throws {
-        let bytes = `Object.Code.Graph Tests`.object(
-            code: [0x9400_0002, 0xD61F_0100, 0xD61F_081F, `Object.Code.Graph Tests`.ret],
+        let bytes = `Object Code.Graph Tests`.object(
+            code: [0x9400_0002, 0xD61F_0100, 0xD61F_081F, `Object Code.Graph Tests`.ret],
             branches: [],
             symbols: [
                 .init(name: "_a", isExternal: true, section: 1, value: 0),
                 .init(name: "_b", isExternal: true, section: 1, value: 8),
             ]
         )
-        let graph = try Object.Code.Graph(reading: [("a.o", bytes)])
+        let graph = try `Object Code`.Graph(reading: [("a.o", bytes)])
         #expect(graph.functions[0].calls.map(\.target) == [.function(1), .indirect])
         #expect(graph.functions[1].calls.map(\.target) == [.indirect])
-        #expect(Object.Code.Allocation.verdicts(of: graph) == [.unknown, .unknown])
+        #expect(`Object Code`.Allocation.verdicts(of: graph) == [.unknown, .unknown])
     }
 
     @Test
     func `a call to an exported symbol resolves to the first object in the input that defines it`() throws {
         func definer() -> [UInt8] {
-            `Object.Code.Graph Tests`.object(
-                code: [`Object.Code.Graph Tests`.ret],
+            `Object Code.Graph Tests`.object(
+                code: [`Object Code.Graph Tests`.ret],
                 branches: [],
                 symbols: [.init(name: "_shared", isExternal: true, section: 1, value: 0)]
             )
         }
-        let caller = `Object.Code.Graph Tests`.object(
-            code: [`Object.Code.Graph Tests`.bl, `Object.Code.Graph Tests`.ret],
+        let caller = `Object Code.Graph Tests`.object(
+            code: [`Object Code.Graph Tests`.bl, `Object Code.Graph Tests`.ret],
             branches: [(0, 1)],
             symbols: [
                 .init(name: "_caller", isExternal: true, section: 1, value: 0),
                 .init(name: "_shared", isExternal: true, section: 0, value: 0),
             ]
         )
-        let graph = try Object.Code.Graph(reading: [("caller.o", caller), ("first.o", definer()), ("second.o", definer())])
+        let graph = try `Object Code`.Graph(reading: [("caller.o", caller), ("first.o", definer()), ("second.o", definer())])
         #expect(graph.functions[0].calls.map(\.target) == [.function(1)])
         #expect(graph.functions[1].object == "first.o")
     }
 
     @Test
     func `a function allocates when a call reaches an allocating callee, is unknown when a call reaches the unknown, and is otherwise clean`() {
-        func call(_ target: Object.Code.Call.Target, at address: UInt64) -> Object.Code.Call {
-            Object.Code.Call(target: target, address: address, line: nil)
+        func call(_ target: `Object Code`.Call.Target, at address: UInt64) -> `Object Code`.Call {
+            `Object Code`.Call(target: target, address: address, line: nil)
         }
         let allocation = call(.external("_malloc"), at: 1)
         let toAllocator = call(.function(0), at: 2)
         let opaque = call(.indirect, at: 3)
-        let graph = Object.Code.Graph(functions: [
-            Object.Code.Function(name: "allocator", object: "a.o", isExternal: false, calls: [allocation]),
-            Object.Code.Function(name: "caller", object: "a.o", isExternal: false, calls: [opaque, toAllocator]),
-            Object.Code.Function(name: "opaque", object: "a.o", isExternal: false, calls: [opaque]),
-            Object.Code.Function(name: "reaching", object: "a.o", isExternal: false, calls: [call(.function(2), at: 4)]),
-            Object.Code.Function(name: "plain", object: "a.o", isExternal: false, calls: [call(.external("_memcpy"), at: 5)]),
+        let graph = `Object Code`.Graph(functions: [
+            `Object Code`.Function(name: "allocator", object: "a.o", isExternal: false, calls: [allocation]),
+            `Object Code`.Function(name: "caller", object: "a.o", isExternal: false, calls: [opaque, toAllocator]),
+            `Object Code`.Function(name: "opaque", object: "a.o", isExternal: false, calls: [opaque]),
+            `Object Code`.Function(name: "reaching", object: "a.o", isExternal: false, calls: [call(.function(2), at: 4)]),
+            `Object Code`.Function(name: "plain", object: "a.o", isExternal: false, calls: [call(.external("_memcpy"), at: 5)]),
         ])
         #expect(
-            Object.Code.Allocation.verdicts(of: graph) == [
+            `Object Code`.Allocation.verdicts(of: graph) == [
                 .allocates([allocation]), .allocates([toAllocator]), .unknown, .unknown, .clean,
             ]
         )
     }
 }
 
-extension `Object.Code.Graph Tests`.Test.`Edge Case` {
+extension `Object Code.Graph Tests`.Test.`Edge Case` {
     @Test
     func `a line table that cannot be read is refused with its path`() {
-        let bytes = `Object.Code.Graph Tests`.object(
-            code: [`Object.Code.Graph Tests`.ret],
+        let bytes = `Object Code.Graph Tests`.object(
+            code: [`Object Code.Graph Tests`.ret],
             branches: [],
             symbols: [.init(name: "_a", isExternal: true, section: 1, value: 0)],
-            lines: `Object.Code.Graph Tests`.le(64, 4) + `Object.Code.Graph Tests`.le(4, 2)
+            lines: `Object Code.Graph Tests`.le(64, 4) + `Object Code.Graph Tests`.le(4, 2)
         )
-        let result = Result { () throws(Object.Code.Error) in
-            try Object.Code.Graph(reading: [("broken.o", bytes)])
+        let result = Result { () throws(`Object Code`.Error) in
+            try `Object Code`.Graph(reading: [("broken.o", bytes)])
         }
         guard case .failure(.dwarf(let path, _)) = result else {
             Issue.record("expected a DWARF error")

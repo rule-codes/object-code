@@ -1,4 +1,4 @@
-extension Object.Code {
+extension `Object Code` {
     @frozen public struct Call: Sendable, Hashable {
         public let target: Target
         public let address: UInt64

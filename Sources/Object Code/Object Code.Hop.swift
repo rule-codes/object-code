@@ -1,9 +1,9 @@
-extension Object.Code {
+extension `Object Code` {
     @frozen public enum Hop {}
 }
 
-extension Object.Code.Hop {
-    public static func verdicts(of graph: Object.Code.Graph) -> [Verdict] {
+extension `Object Code`.Hop {
+    public static func verdicts(of graph: `Object Code`.Graph) -> [Verdict] {
         let functions = graph.functions
         var callers = [[Int]](repeating: [], count: functions.count)
         var marks = [Marks](repeating: [], count: functions.count)
@@ -39,7 +39,7 @@ extension Object.Code.Hop {
         }
     }
 
-    private static func reaches(_ call: Object.Code.Call, _ kind: Callee, _ marks: [Marks]) -> Bool {
+    private static func reaches(_ call: `Object Code`.Call, _ kind: Callee, _ marks: [Marks]) -> Bool {
         switch call.target {
         case .function(let callee): marks[callee].contains(kind == .switches ? .switches : .spawns)
         case .external(let symbol): callee(symbol) == kind
@@ -59,13 +59,13 @@ extension Object.Code.Hop {
     }
 }
 
-extension Object.Code.Hop {
+extension `Object Code`.Hop {
     fileprivate struct Marks: OptionSet {
         let rawValue: UInt8
     }
 }
 
-extension Object.Code.Hop.Marks {
+extension `Object Code`.Hop.Marks {
     static let switches = Self(rawValue: 1 << 0)
     static let spawns = Self(rawValue: 1 << 1)
     static let unknown = Self(rawValue: 1 << 2)
