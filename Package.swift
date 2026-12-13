@@ -16,14 +16,14 @@ let package = Package(
     ],
     dependencies: [
         .package(url: "https://github.com/rule-codes/apple-mach-o", branch: "main"),
-        .package(url: "https://github.com/rule-codes/dwarfstd-org-dwarf", branch: "main"),
+        .package(url: "https://github.com/rule-codes/dwarf", branch: "main"),
     ],
     targets: [
         .target(
             name: "Object Code",
             dependencies: [
                 .product(name: "Apple Mach-O", package: "apple-mach-o"),
-                .product(name: "Dwarfstd Dwarf", package: "dwarfstd-org-dwarf"),
+                .product(name: "DWARF", package: "dwarf"),
             ]
         ),
         .testTarget(

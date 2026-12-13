@@ -1,4 +1,4 @@
-internal import Dwarfstd_Dwarf
+internal import DWARF
 
 extension `Object Code` {
     internal struct Lines {
@@ -7,7 +7,7 @@ extension `Object Code` {
 }
 
 extension `Object Code`.Lines {
-    init(_ programs: [Dwarfstd.DWARF.Line.Program]) {
+    init(_ programs: [DWARF.Line.Program]) {
         var sequences: [(start: UInt64, end: UInt64, rows: [(address: UInt64, line: `Object Code`.Line?)])] = []
         for program in programs {
             var rows: [(address: UInt64, line: `Object Code`.Line?)] = []
@@ -39,7 +39,7 @@ extension `Object Code`.Lines {
         return sequence.rows[..<(low - 1)].reversed().prefix { $0.address >= start }.lazy.compactMap(\.line).first
     }
 
-    private static func line(of row: Dwarfstd.DWARF.Line.Row, in program: Dwarfstd.DWARF.Line.Program) -> `Object Code`.Line? {
+    private static func line(of row: DWARF.Line.Row, in program: DWARF.Line.Program) -> `Object Code`.Line? {
         guard row.line != 0, row.file < UInt64(program.files.count) else { return nil }
         let file = program.files[Int(row.file)]
         var path = file.name

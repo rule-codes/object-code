@@ -1,5 +1,5 @@
 internal import Apple_Mach_O
-internal import Dwarfstd_Dwarf
+internal import DWARF
 
 extension `Object Code` {
     internal struct Unit {
@@ -30,7 +30,7 @@ extension `Object Code`.Unit {
         func dwarf(_ name: String) -> [UInt8] { file.section(name, in: "__DWARF").map { Array(file.contents(of: $0)) } ?? [] }
         do {
             self.lines = `Object Code`.Lines(
-                try Dwarfstd.DWARF.Line.Program.all(
+                try DWARF.Line.Program.all(
                     in: dwarf("__debug_line"),
                     lineStrings: dwarf("__debug_line_str"),
                     strings: dwarf("__debug_str")
