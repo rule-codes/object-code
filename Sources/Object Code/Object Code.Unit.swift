@@ -7,6 +7,7 @@ extension `Object Code` {
         let file: Apple.MachO.File
         let functions: [(name: String, isExternal: Bool, start: UInt64, end: UInt64)]
         let sites: [(function: Int, address: UInt64, target: Site)]
+        let references: [(function: Int, address: UInt64, symbol: String)]
         let lines: Lines
     }
 }
@@ -20,6 +21,7 @@ extension `Object Code`.Unit {
         guard let index = file.sections.firstIndex(where: { $0.name == "__text" && $0.segment == "__TEXT" }) else {
             self.functions = []
             self.sites = []
+            self.references = []
             self.lines = `Object Code`.Lines([])
             return
         }
@@ -27,6 +29,7 @@ extension `Object Code`.Unit {
         let functions = Self.functions(of: file, section: index + 1, text: text)
         self.functions = functions
         self.sites = Self.sites(of: file, text: text, functions: functions)
+        self.references = Self.references(of: file, text: text, functions: functions)
         func dwarf(_ name: String) -> [UInt8] { file.section(name, in: "__DWARF").map { Array(file.contents(of: $0)) } ?? [] }
         do {
             self.lines = `Object Code`.Lines(
@@ -121,6 +124,27 @@ extension `Object Code`.Unit {
             sites.append((function, address, target))
         }
         return sites.sorted { $0.address < $1.address }
+    }
+
+    private static func references(
+        of file: Apple.MachO.File,
+        text: Apple.MachO.Section,
+        functions: [(name: String, isExternal: Bool, start: UInt64, end: UInt64)]
+    ) -> [(function: Int, address: UInt64, symbol: String)] {
+        let pages: Set<UInt8> = [Apple.MachO.Relocation.Kind.page21, Apple.MachO.Relocation.Kind.gotLoadPage21]
+        var references: [(function: Int, address: UInt64, symbol: String)] = []
+        for relocation in text.relocations where relocation.isExternal && pages.contains(relocation.type) {
+            guard Int(relocation.symbol) < file.symbols.count else { continue }
+            let symbol = file.symbols[Int(relocation.symbol)]
+            if symbol.isDefined, symbol.section > 0, Int(symbol.section) <= file.sections.count {
+                let section = file.sections[Int(symbol.section) - 1]
+                guard section.segment != "__TEXT", section.name != "__const" else { continue }
+            }
+            let address = text.address &+ UInt64(relocation.address)
+            guard let function = function(in: functions, at: address) else { continue }
+            references.append((function, address, symbol.name))
+        }
+        return references.sorted { $0.address < $1.address }
     }
 
     static func isIndirect(_ instruction: UInt32) -> Bool {

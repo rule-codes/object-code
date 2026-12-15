@@ -36,6 +36,7 @@ extension `Object Code`.Graph {
                 local[function.name] = base + offset
             }
             let calls = Dictionary(grouping: unit.sites, by: \.function)
+            let references = Dictionary(grouping: unit.references, by: \.function)
             for (offset, function) in unit.functions.enumerated() {
                 let sites = calls[offset] ?? []
                 functions.append(
@@ -48,6 +49,13 @@ extension `Object Code`.Graph {
                                 target: Self.resolve(site.target, in: unit, base: base, local: local, exported: exported),
                                 address: site.address,
                                 line: unit.lines.line(at: site.address, from: function.start)
+                            )
+                        },
+                        references: (references[offset] ?? []).map { reference in
+                            `Object Code`.Reference(
+                                symbol: reference.symbol,
+                                address: reference.address,
+                                line: unit.lines.line(at: reference.address, from: function.start)
                             )
                         }
                     )
