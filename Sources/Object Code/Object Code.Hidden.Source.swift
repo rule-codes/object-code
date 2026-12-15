@@ -11,3 +11,7 @@ extension `Object Code`.Hidden {
         case processes
     }
 }
+
+extension `Object Code`.Hidden.Source: CustomStringConvertible {
+    public var description: String { self.rawValue }
+}
