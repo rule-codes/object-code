@@ -17,6 +17,8 @@ let package = Package(
     dependencies: [
         .package(url: "https://github.com/rule-codes/apple-mach-o", branch: "main"),
         .package(url: "https://github.com/rule-codes/dwarf", branch: "main"),
+        .package(url: "https://github.com/rule-codes/intel-sdm", branch: "main"),
+        .package(url: "https://github.com/rule-codes/tis-elf", branch: "main"),
     ],
     targets: [
         .target(
@@ -24,6 +26,8 @@ let package = Package(
             dependencies: [
                 .product(name: "Apple Mach-O", package: "apple-mach-o"),
                 .product(name: "DWARF", package: "dwarf"),
+                .product(name: "Intel SDM", package: "intel-sdm"),
+                .product(name: "TIS ELF", package: "tis-elf"),
             ]
         ),
         .testTarget(

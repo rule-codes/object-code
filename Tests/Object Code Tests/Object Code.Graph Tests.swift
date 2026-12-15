@@ -164,9 +164,9 @@ extension `Object Code.Graph Tests`.Test.`Edge Case` {
     }
 
     @Test
-    func `a file that is not Mach-O is refused with its path`() {
+    func `a file that is neither ELF nor Mach-O is refused with its path`() {
         let result = Result { () throws(`Object Code`.Error) in
-            try `Object Code`.Graph(reading: [("x.o", [0x7F, 0x45, 0x4C, 0x46, 2, 1, 1, 0])])
+            try `Object Code`.Graph(reading: [("x.o", [0x4D, 0x5A, 0x90, 0x00, 3, 0, 0, 0])])
         }
         guard case .failure(.machO(let path, _)) = result else {
             Issue.record("expected a Mach-O error")
@@ -273,5 +273,19 @@ extension `Object Code.Graph Tests`.Test.`Edge Case` {
             return
         }
         #expect(path == "broken.o")
+    }
+}
+
+extension `Object Code.Graph Tests`.Test.`Edge Case` {
+    @Test
+    func `a truncated ELF file is refused with its path`() {
+        let result = Result { () throws(`Object Code`.Error) in
+            try `Object Code`.Graph(reading: [("x.o", [0x7F, 0x45, 0x4C, 0x46, 2, 1, 1, 0])])
+        }
+        guard case .failure(.elf(let path, _)) = result else {
+            Issue.record("expected an ELF error")
+            return
+        }
+        #expect(path == "x.o")
     }
 }

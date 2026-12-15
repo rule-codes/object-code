@@ -79,15 +79,11 @@ extension `Object Code`.Graph {
         case .address(let address):
             return unit.function(at: address).map { .function(base + $0) } ?? .indirect
 
-        case .symbol(let index):
-            guard index < unit.file.symbols.count else { return .indirect }
-            let symbol = unit.file.symbols[index]
-            if symbol.isDefined, !symbol.isExternal, let function = local[symbol.name] {
-                return .function(function)
-            }
-            if let function = exported[symbol.name] { return .function(function) }
-            if let function = local[symbol.name] { return .function(function) }
-            return .external(symbol.name)
+        case .symbol(let name, let isLocal):
+            if isLocal, let function = local[name] { return .function(function) }
+            if let function = exported[name] { return .function(function) }
+            if let function = local[name] { return .function(function) }
+            return .external(name)
         }
     }
 }
