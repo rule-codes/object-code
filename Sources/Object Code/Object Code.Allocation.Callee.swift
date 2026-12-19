@@ -12,8 +12,8 @@ extension `Object Code`.Allocation {
         if name.hasPrefix("$s") {
             let isStandardLibrary = name.hasPrefix("$ss") || (name.hasPrefix("$sS") && !name.hasPrefix("$sSo"))
             guard isStandardLibrary else { return .unknown }
-            if name.hasSuffix("Tj") || Table.Fragment.unknown.contains(where: name.contains) { return .unknown }
-            if !name.contains("deallocate"), Table.Fragment.allocating.contains(where: name.contains) {
+            if name.hasSuffix("Tj") || Table.Fragment.unknown.contains(where: { name.contains($0) }) { return .unknown }
+            if !name.contains("deallocate"), Table.Fragment.allocating.contains(where: { name.contains($0) }) {
                 return .allocates
             }
             return name.contains("XE") ? .unknown : .clean
