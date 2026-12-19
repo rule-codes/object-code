@@ -177,18 +177,25 @@ extension `Object Code`.Unit {
     init(object: String, elf bytes: [UInt8]) throws(`Object Code`.Error) {
         let file: TIS.ELF.File
         do { file = try TIS.ELF.File(bytes) } catch { throw .elf(path: object, error) }
-        guard file.machine == TIS.ELF.Machine.x86_64 else { throw .machine(path: object, file.machine) }
+        guard file.machine == TIS.ELF.Machine.x86_64 || file.machine == TIS.ELF.Machine.aarch64 else {
+            throw .machine(path: object, file.machine)
+        }
+        let arm = file.machine == TIS.ELF.Machine.aarch64
         let bases = Self.bases(of: file)
         let functions = Self.functions(of: file, bases: bases)
         var sites: [(function: Int, address: UInt64, target: Site)] = []
         var references: [(function: Int, address: UInt64, symbol: String)] = []
         for (index, section) in file.sections.enumerated() where section.isExecutable && section.isAllocated {
             guard let base = bases[index] else { continue }
-            Self.walk(file, section: section, base: base, bases: bases, functions: functions, sites: &sites, references: &references)
+            if arm {
+                Self.walkARM64(file, section: section, base: base, bases: bases, functions: functions, sites: &sites, references: &references)
+            } else {
+                Self.walk(file, section: section, base: base, bases: bases, functions: functions, sites: &sites, references: &references)
+            }
         }
         func dwarf(_ name: String) -> [UInt8] {
             guard let index = file.sections.firstIndex(where: { $0.name == name }) else { return [] }
-            return Self.relocated(file, section: index, bases: bases)
+            return Self.relocated(file, section: index, bases: bases, arm: arm)
         }
         self.init(
             object: object,
@@ -275,17 +282,22 @@ extension `Object Code`.Unit {
         }
     }
 
-    private static func target(of relocation: TIS.ELF.Relocation, in file: TIS.ELF.File, bases: [Int: UInt64]) -> Site? {
+    private static func target(
+        of relocation: TIS.ELF.Relocation,
+        in file: TIS.ELF.File,
+        bases: [Int: UInt64],
+        bias: Int64 = 4
+    ) -> Site? {
         guard Int(relocation.symbol) < file.symbols.count else { return nil }
         let symbol = file.symbols[Int(relocation.symbol)]
         if symbol.isSection {
             guard let base = bases[Int(symbol.section)] else { return nil }
-            return .address(base &+ UInt64(bitPattern: relocation.addend &+ 4))
+            return .address(base &+ UInt64(bitPattern: relocation.addend &+ bias))
         }
         return .symbol(name: symbol.name, isLocal: symbol.isDefined && !symbol.isExternal)
     }
 
-    private static func datum(of relocation: TIS.ELF.Relocation, in file: TIS.ELF.File) -> String? {
+    private static func datum(of relocation: TIS.ELF.Relocation, in file: TIS.ELF.File, arm: Bool = false) -> String? {
         guard Int(relocation.symbol) < file.symbols.count else { return nil }
         let symbol = file.symbols[Int(relocation.symbol)]
         guard symbol.isDefined else { return symbol.name }
@@ -295,11 +307,50 @@ extension `Object Code`.Unit {
         guard section.isWritable, !section.name.hasPrefix(".data.rel.ro") else { return nil }
         guard symbol.isSection else { return symbol.name }
         let pcRelative =
-            relocation.type != TIS.ELF.Relocation.AMD64.absolute64
+            !arm && relocation.type != TIS.ELF.Relocation.AMD64.absolute64
             && relocation.type != TIS.ELF.Relocation.AMD64.absolute32
             && relocation.type != TIS.ELF.Relocation.AMD64.signed32
         let at = UInt64(bitPattern: relocation.addend &+ (pcRelative ? 4 : 0))
         return file.symbols.first { $0.section == symbol.section && !$0.isSection && $0.value <= at && at < $0.value &+ max($0.size, 1) }?.name
+    }
+
+    private static func walkARM64(
+        _ file: TIS.ELF.File,
+        section: TIS.ELF.Section,
+        base: UInt64,
+        bases: [Int: UInt64],
+        functions: [(name: String, isExternal: Bool, start: UInt64, end: UInt64)],
+        sites: inout [(function: Int, address: UInt64, target: Site)],
+        references: inout [(function: Int, address: UInt64, symbol: String)]
+    ) {
+        let code = Array(file.contents(of: section))
+        var relocations: [UInt64: TIS.ELF.Relocation] = [:]
+        for relocation in section.relocations { relocations[relocation.offset] = relocation }
+        for offset in stride(from: 0, to: code.count - 3, by: 4) {
+            let instruction = code[offset..<(offset + 4)].reversed().reduce(UInt32(0)) { $0 << 8 | UInt32($1) }
+            let address = base &+ UInt64(offset)
+            guard let function = function(in: functions, at: address) else { continue }
+            let isCall = instruction & 0xFC00_0000 == 0x9400_0000
+            if let relocation = relocations[UInt64(offset)] {
+                switch relocation.type {
+                case TIS.ELF.Relocation.AArch64.call26, TIS.ELF.Relocation.AArch64.jump26:
+                    if let target = Self.target(of: relocation, in: file, bases: bases, bias: 0) {
+                        sites.append((function, address, target))
+                    }
+
+                case TIS.ELF.Relocation.AArch64.page21, TIS.ELF.Relocation.AArch64.gotPage21:
+                    if let symbol = Self.datum(of: relocation, in: file, arm: true) {
+                        references.append((function, address, symbol))
+                    }
+
+                default: break
+                }
+            } else if isCall {
+                let immediate = Int64(Int32(bitPattern: instruction << 6) >> 6) * 4
+                sites.append((function, address, .address(address &+ UInt64(bitPattern: immediate))))
+            }
+            if Self.isIndirect(instruction) { sites.append((function, address, .indirect)) }
+        }
     }
 
     private static let data: Set<UInt32> = [
@@ -308,7 +359,7 @@ extension `Object Code`.Unit {
         TIS.ELF.Relocation.AMD64.rexGotpcrelx,
     ]
 
-    private static func relocated(_ file: TIS.ELF.File, section index: Int, bases: [Int: UInt64]) -> [UInt8] {
+    private static func relocated(_ file: TIS.ELF.File, section index: Int, bases: [Int: UInt64], arm: Bool) -> [UInt8] {
         let section = file.sections[index]
         var bytes = Array(file.contents(of: section))
         for relocation in section.relocations where Int(relocation.symbol) < file.symbols.count {
@@ -316,9 +367,13 @@ extension `Object Code`.Unit {
             let base = bases[Int(symbol.section)] ?? 0
             let value = UInt64(bitPattern: Int64(bitPattern: base &+ symbol.value) &+ relocation.addend)
             let width: Int
-            switch relocation.type {
-            case TIS.ELF.Relocation.AMD64.absolute64: width = 8
-            case TIS.ELF.Relocation.AMD64.absolute32, TIS.ELF.Relocation.AMD64.signed32: width = 4
+            switch (arm, relocation.type) {
+            case (false, TIS.ELF.Relocation.AMD64.absolute64), (true, TIS.ELF.Relocation.AArch64.absolute64): width = 8
+
+            case (false, TIS.ELF.Relocation.AMD64.absolute32), (false, TIS.ELF.Relocation.AMD64.signed32),
+                (true, TIS.ELF.Relocation.AArch64.absolute32):
+                width = 4
+
             default: continue
             }
             let start = Int(relocation.offset)
