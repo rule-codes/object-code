@@ -83,17 +83,15 @@ extension `Object Code`.Unit {
         text: Apple.MachO.Section
     ) -> [(name: String, isExternal: Bool, start: UInt64, end: UInt64)] {
         let defined = file.symbols.filter { $0.isDefined && Int($0.section) == section }
-        let byAddress = Dictionary(grouping: defined, by: \.value)
-        let starts = byAddress.keys.sorted()
+        let byAddress = Dictionary(grouping: defined, by: \.value).sorted { $0.key < $1.key }
         let textEnd = text.address &+ text.size
-        return starts.indices.map { position in
-            let start = starts[position]
-            let names = byAddress[start] ?? []
+        return byAddress.indices.map { position in
+            let (start, names) = byAddress[position]
             let chosen =
                 names.first(where: \.isExternal)
                 ?? names.first(where: { !$0.name.hasPrefix("l") && !$0.name.hasPrefix("L") })
                 ?? names[0]
-            let end = position + 1 < starts.count ? starts[position + 1] : textEnd
+            let end = position + 1 < byAddress.count ? byAddress[position + 1].key : textEnd
             return (chosen.name, chosen.isExternal, start, end)
         }
     }
@@ -234,9 +232,8 @@ extension `Object Code`.Unit {
             if let held = chosen[start], held.isExternal || !symbol.isExternal { continue }
             chosen[start] = (symbol.name, symbol.isExternal, end)
         }
-        return chosen.keys.sorted().map { start in
-            let function = chosen[start] ?? ("", false, start)
-            return (function.name, function.isExternal, start, function.end)
+        return chosen.sorted { $0.key < $1.key }.map { start, function in
+            (function.name, function.isExternal, start, function.end)
         }
     }
 

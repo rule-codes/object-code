@@ -28,14 +28,20 @@ extension `Object Code.Graph Tests` {
         return utf8 + [UInt8](repeating: 0, count: 16 - utf8.count)
     }
 
-    static func object(code: [UInt32], branches: [(offset: UInt32, symbol: UInt32)], symbols: [Symbol], lines: [UInt8] = []) -> [UInt8] {
+    static func object(
+        code: [UInt32],
+        branches: [(offset: UInt32, symbol: UInt32)],
+        pages: [(offset: UInt32, symbol: UInt32)] = [],
+        symbols: [Symbol],
+        lines: [UInt8] = []
+    ) -> [UInt8] {
         let sections = lines.isEmpty ? 1 : 2
         let commands = 72 + 80 * sections + 24
         let text = 32 + commands
         let textBytes = code.flatMap { le(UInt64($0), 4) }
         let debug = text + textBytes.count
         let relocations = debug + lines.count
-        let table = relocations + 8 * branches.count
+        let table = relocations + 8 * (branches.count + pages.count)
         let strings = table + 16 * symbols.count
         var names: [UInt8] = [0]
         var offsets: [UInt32] = []
@@ -49,7 +55,7 @@ extension `Object Code.Graph Tests` {
         bytes += le(UInt64(textBytes.count + lines.count), 8) + le(UInt64(text), 8) + le(UInt64(textBytes.count + lines.count), 8)
         bytes += le(7, 4) + le(7, 4) + le(UInt64(sections), 4) + le(0, 4)
         bytes += name("__text") + name("__TEXT") + le(0, 8) + le(UInt64(textBytes.count), 8) + le(UInt64(text), 4) + le(2, 4)
-        bytes += le(UInt64(relocations), 4) + le(UInt64(branches.count), 4) + le(0x8000_0400, 4) + le(0, 12)
+        bytes += le(UInt64(relocations), 4) + le(UInt64(branches.count + pages.count), 4) + le(0x8000_0400, 4) + le(0, 12)
         if !lines.isEmpty {
             bytes += name("__debug_line") + name("__DWARF") + le(0, 8) + le(UInt64(lines.count), 8) + le(UInt64(debug), 4)
             bytes += le(0, 4) + le(0, 4) + le(0, 4) + le(0x0200_0000, 4) + le(0, 12)
@@ -59,6 +65,9 @@ extension `Object Code.Graph Tests` {
         bytes += textBytes + lines
         for branch in branches {
             bytes += le(UInt64(branch.offset), 4) + le(UInt64(branch.symbol | 1 << 24 | 2 << 25 | 1 << 27 | 2 << 28), 4)
+        }
+        for page in pages {
+            bytes += le(UInt64(page.offset), 4) + le(UInt64(page.symbol | 1 << 24 | 2 << 25 | 1 << 27 | 3 << 28), 4)
         }
         for (symbol, offset) in zip(symbols, offsets) {
             let type: UInt8 = (symbol.section == 0 ? 0 : 0x0E) | (symbol.isExternal ? 1 : 0)
@@ -119,6 +128,45 @@ extension `Object Code.Graph Tests`.Test.Unit {
         #expect(graph.functions[1].calls.map(\.target) == [.function(3)])
         #expect(graph.functions[3].calls.map(\.target) == [.indirect])
         #expect(graph.functions[5].calls.map(\.target) == [.function(4)])
+    }
+
+    @Test
+    func `references to data are given in the order of their addresses`() throws {
+        let adrp: UInt32 = 0x9000_0008
+        let bytes = `Object Code.Graph Tests`.object(
+            code: [adrp, adrp, `Object Code.Graph Tests`.ret],
+            branches: [],
+            pages: [(4, 2), (0, 1)],
+            symbols: [
+                .init(name: "_f", isExternal: true, section: 1, value: 0),
+                .init(name: "_first", isExternal: true, section: 0, value: 0),
+                .init(name: "_second", isExternal: true, section: 0, value: 0),
+            ]
+        )
+        let graph = try `Object Code`.Graph(reading: [(label: "f.o", bytes: bytes)])
+        #expect(graph.functions.map { $0.references.map(\.symbol) } == [["_first", "_second"]])
+    }
+
+    @Test
+    func `a call to an address in no function is indirect`() throws {
+        let bytes = `Object Code.Graph Tests`.object(
+            code: [`Object Code.Graph Tests`.bl | 0x100, `Object Code.Graph Tests`.ret],
+            branches: [],
+            symbols: [.init(name: "_f", isExternal: true, section: 1, value: 0)]
+        )
+        let graph = try `Object Code`.Graph(reading: [(label: "f.o", bytes: bytes)])
+        #expect(graph.functions.map { $0.calls.map(\.target) } == [[.indirect]])
+    }
+
+    @Test
+    func `a function with only an assembler label takes that name`() throws {
+        let bytes = `Object Code.Graph Tests`.object(
+            code: [`Object Code.Graph Tests`.ret],
+            branches: [],
+            symbols: [.init(name: "ltmp0", isExternal: false, section: 1, value: 0)]
+        )
+        let graph = try `Object Code`.Graph(reading: [(label: "f.o", bytes: bytes)])
+        #expect(graph.functions.map(\.name) == ["ltmp0"])
     }
 
     @Test

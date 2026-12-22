@@ -16,48 +16,81 @@ extension `Object Code.Graph ELF Tests` {
         (0..<width).map { UInt8(truncatingIfNeeded: value >> (8 * $0)) }
     }
 
+    struct Section {
+        let name: String
+        var type: UInt64 = 1
+        var flags: UInt64 = 0
+        var bytes: [UInt8] = []
+        var size: Int?
+        var relocations: [(offset: Int, symbol: UInt64, type: UInt64, addend: Int64)] = []
+    }
+
+    struct Symbol {
+        let name: String
+        let info: UInt8
+        let section: UInt64
+        var value: UInt64 = 0
+        var size: UInt64 = 0
+    }
+
+    static func object(machine: UInt64 = 62, sections: [Section], symbols: [Symbol]) -> [UInt8] {
+        let symtab = UInt64(sections.count + sections.count { !$0.relocations.isEmpty } + 1)
+        var names: [UInt8] = [0]
+        var strings: [UInt8] = [0]
+        var body: [UInt8] = []
+        var headers = [UInt8](repeating: 0, count: 64)
+        func add(_ name: String, type: UInt64, flags: UInt64 = 0, bytes: [UInt8], size: Int? = nil, link: UInt64 = 0, info: UInt64 = 0, entry: UInt64 = 0) {
+            headers += le(UInt64(names.count), 4) + le(type, 4) + le(flags, 8) + le(0, 8) + le(UInt64(64 + body.count), 8)
+            headers += le(UInt64(size ?? bytes.count), 8) + le(link, 4) + le(info, 4) + le(1, 8) + le(entry, 8)
+            names += Array(name.utf8) + [0]
+            body += bytes
+        }
+        for section in sections {
+            add(section.name, type: section.type, flags: section.flags, bytes: section.bytes, size: section.size)
+        }
+        for (index, section) in sections.enumerated() where !section.relocations.isEmpty {
+            let entries = section.relocations.flatMap { relocation in
+                le(UInt64(relocation.offset), 8) + le(relocation.symbol << 32 | relocation.type, 8) + le(UInt64(bitPattern: relocation.addend), 8)
+            }
+            add(".rela" + section.name, type: 4, bytes: entries, link: symtab, info: UInt64(index + 1), entry: 24)
+        }
+        var table = [UInt8](repeating: 0, count: 24)
+        for symbol in symbols {
+            table += le(UInt64(strings.count), 4) + [symbol.info, 0] + le(symbol.section, 2) + le(symbol.value, 8) + le(symbol.size, 8)
+            strings += Array(symbol.name.utf8) + [0]
+        }
+        add(".symtab", type: 2, bytes: table, link: symtab + 1, info: 1, entry: 24)
+        add(".strtab", type: 3, bytes: strings)
+        add(".shstrtab", type: 3, bytes: names + Array(".shstrtab".utf8) + [0])
+        var bytes: [UInt8] = [0x7F, 0x45, 0x4C, 0x46, 2, 1, 1, 0] + [UInt8](repeating: 0, count: 8)
+        bytes += le(1, 2) + le(machine, 2) + le(1, 4) + le(0, 8) + le(0, 8) + le(UInt64(64 + body.count), 8)
+        bytes += le(0, 4) + le(64, 2) + le(0, 2) + le(0, 2) + le(64, 2) + le(symtab + 3, 2) + le(symtab + 2, 2)
+        return bytes + body + headers
+    }
+
     static func object(machine: UInt64 = 62) -> [UInt8] {
         let arm = machine == 183
         let code: [UInt8] =
             arm
             ? [0, 0, 0, 0x94, 8, 0, 0, 0x90, 0, 0, 0x3F, 0xD6, 0xC0, 0x03, 0x5F, 0xD6]
             : [0xE8, 0, 0, 0, 0, 0x48, 0x8B, 0x05, 0, 0, 0, 0, 0xFF, 0xD0, 0xC3]
-        let size = code.count
-        let calls: UInt64 = arm ? 283 : 4
-        let reference: UInt64 = arm ? 275 : 2
-        let offsets: (UInt64, UInt64) = arm ? (0, 4) : (1, 8)
-        let addend = UInt64(bitPattern: arm ? 0 : -4)
-        let names: [UInt8] = Array("\0.text.f\0.rela.text.f\0.bss\0.symtab\0.strtab\0.shstrtab\0".utf8)
-        let strings: [UInt8] = Array("\0f\0swift_once\0$s4Test7counterSivp\0".utf8)
-        let text = 64
-        let rela = text + 16
-        let symtab = rela + 48
-        let strtab = symtab + 4 * 24
-        let shstrtab = strtab + strings.count
-        let table = shstrtab + names.count
-        var bytes: [UInt8] = [0x7F, 0x45, 0x4C, 0x46, 2, 1, 1, 0] + [UInt8](repeating: 0, count: 8)
-        bytes += le(1, 2) + le(machine, 2) + le(1, 4) + le(0, 8) + le(0, 8) + le(UInt64(table), 8)
-        bytes += le(0, 4) + le(64, 2) + le(0, 2) + le(0, 2) + le(64, 2) + le(7, 2) + le(6, 2)
-        bytes += code + (arm ? [] : [0])
-        bytes += le(offsets.0, 8) + le(2 << 32 | calls, 8) + le(addend, 8)
-        bytes += le(offsets.1, 8) + le(3 << 32 | reference, 8) + le(addend, 8)
-        bytes += [UInt8](repeating: 0, count: 24)
-        bytes += le(1, 4) + [0x12, 0] + le(1, 2) + le(0, 8) + le(UInt64(size), 8)
-        bytes += le(3, 4) + [0x10, 0] + le(0, 2) + le(0, 8) + le(0, 8)
-        bytes += le(14, 4) + [0x11, 0] + le(3, 2) + le(0, 8) + le(8, 8)
-        bytes += strings + names
-        func header(_ name: Int, _ type: UInt64, _ flags: UInt64, _ offset: Int, _ size: Int, _ link: UInt64, _ info: UInt64, _ entry: UInt64) {
-            bytes += le(UInt64(name), 4) + le(type, 4) + le(flags, 8) + le(0, 8) + le(UInt64(offset), 8) + le(UInt64(size), 8)
-            bytes += le(link, 4) + le(info, 4) + le(1, 8) + le(entry, 8)
-        }
-        bytes += [UInt8](repeating: 0, count: 64)
-        header(1, 1, 6, text, size, 0, 0, 0)
-        header(9, 4, 0, rela, 48, 4, 1, 24)
-        header(22, 8, 3, 0, 8, 0, 0, 0)
-        header(27, 2, 0, symtab, 96, 5, 1, 24)
-        header(35, 3, 0, strtab, strings.count, 0, 0, 0)
-        header(43, 3, 0, shstrtab, names.count, 0, 0, 0)
-        return bytes
+        return object(
+            machine: machine,
+            sections: [
+                .init(
+                    name: ".text.f",
+                    flags: 6,
+                    bytes: code,
+                    relocations: arm ? [(0, 2, 283, 0), (4, 3, 275, 0)] : [(1, 2, 4, -4), (8, 3, 2, -4)]
+                ),
+                .init(name: ".bss", type: 8, flags: 3, size: 8),
+            ],
+            symbols: [
+                .init(name: "f", info: 0x12, section: 1, size: UInt64(code.count)),
+                .init(name: "swift_once", info: 0x10, section: 0),
+                .init(name: "$s4Test7counterSivp", info: 0x11, section: 2, size: 8),
+            ]
+        )
     }
 }
 
@@ -84,6 +117,79 @@ extension `Object Code.Graph ELF Tests`.Test.Unit {
         let function = try #require(graph.functions.first)
         #expect(function.calls.map(\.target) == [.external("swift_once"), .indirect])
         #expect(function.references.map(\.symbol) == ["$s4Test7counterSivp"])
+    }
+}
+
+extension `Object Code.Graph ELF Tests`.Test.Unit {
+    @Test
+    func `an x86-64 call finds its function by displacement, by symbol and by section`() throws {
+        let bytes = `Object Code.Graph ELF Tests`.object(
+            sections: [
+                .init(
+                    name: ".text",
+                    flags: 6,
+                    bytes: [0xE8, 11, 0, 0, 0, 0xE8, 0, 0, 0, 0, 0xE8, 0, 0, 0, 0, 0xC3, 0xC3],
+                    relocations: [(6, 3, 4, -4), (11, 4, 2, 12)]
+                )
+            ],
+            symbols: [
+                .init(name: "alias", info: 0x02, section: 1, size: 16),
+                .init(name: "f", info: 0x12, section: 1, size: 16),
+                .init(name: "g", info: 0x02, section: 1, value: 16, size: 1),
+                .init(name: "", info: 0x03, section: 1),
+            ]
+        )
+        let graph = try `Object Code`.Graph(reading: [(label: "f.o", bytes: bytes)])
+        #expect(graph.functions.map(\.name) == ["f", "g"])
+        #expect(graph.functions.map { $0.calls.map(\.target) } == [[.function(1), .function(1), .function(1)], []])
+    }
+
+    @Test
+    func `a reference through a section names the data at its offset, unless the data is constant`() throws {
+        let bytes = `Object Code.Graph ELF Tests`.object(
+            sections: [
+                .init(
+                    name: ".text",
+                    flags: 6,
+                    bytes: [0x48, 0x8B, 0x05, 0, 0, 0, 0, 0x48, 0x8B, 0x04, 0x25, 0, 0, 0, 0, 0x48, 0x8B, 0x05, 0, 0, 0, 0, 0xC3],
+                    relocations: [(3, 4, 2, 4), (11, 4, 11, 0), (18, 5, 2, -4)]
+                ),
+                .init(name: ".data", flags: 3, bytes: [UInt8](repeating: 0, count: 16)),
+                .init(name: ".data.rel.ro", flags: 3, bytes: [UInt8](repeating: 0, count: 8)),
+            ],
+            symbols: [
+                .init(name: "f", info: 0x12, section: 1, size: 23),
+                .init(name: "low", info: 0x11, section: 2, size: 8),
+                .init(name: "high", info: 0x11, section: 2, value: 8, size: 8),
+                .init(name: "", info: 0x03, section: 2),
+                .init(name: "", info: 0x03, section: 3),
+            ]
+        )
+        let graph = try `Object Code`.Graph(reading: [(label: "f.o", bytes: bytes)])
+        #expect(graph.functions.map { $0.references.map(\.symbol) } == [["high", "low"]])
+    }
+
+    @Test
+    func `the line table's relocations place its lines at the function`() throws {
+        let lines = `Object Code.Graph Tests`.lines
+        let bytes = `Object Code.Graph ELF Tests`.object(
+            sections: [
+                .init(name: ".text", flags: 6, bytes: [0xE8, 0, 0, 0, 0, 0xC3], relocations: [(1, 2, 4, -4)]),
+                .init(
+                    name: ".debug_line",
+                    bytes: lines,
+                    relocations: [(lines.count - 21, 3, 1, 0), (0, 4, 10, Int64(lines.count - 4))]
+                ),
+            ],
+            symbols: [
+                .init(name: "f", info: 0x12, section: 1, size: 6),
+                .init(name: "swift_once", info: 0x10, section: 0),
+                .init(name: "", info: 0x03, section: 1),
+                .init(name: "", info: 0x03, section: 2),
+            ]
+        )
+        let graph = try `Object Code`.Graph(reading: [(label: "f.o", bytes: bytes)])
+        #expect(graph.functions.map { $0.calls.map(\.line) } == [[.init(file: "src/a.swift", line: 10, column: 0)]])
     }
 }
 
