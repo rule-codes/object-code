@@ -7,7 +7,7 @@ extension `Object Code`.Hidden {
         let functions = graph.functions
         var callers = [[Int]](repeating: [], count: functions.count)
         var sources = [Set<Source>](repeating: [], count: functions.count)
-        var unknown = [Bool](repeating: false, count: functions.count)
+        var verdicts = [Verdict](repeating: .clean, count: functions.count)
         for (index, function) in functions.enumerated() {
             for call in function.calls {
                 switch call.target {
@@ -17,12 +17,12 @@ extension `Object Code`.Hidden {
                 case .external(let symbol):
                     switch callee(symbol) {
                     case .source(let source): sources[index].insert(source)
-                    case .unknown: unknown[index] = true
+                    case .unknown: verdicts[index] = .unknown
                     case .clean: break
                     }
 
                 case .indirect:
-                    unknown[index] = true
+                    verdicts[index] = .unknown
                 }
             }
             if function.references.contains(where: { isStorage($0.symbol) }) {
@@ -30,11 +30,10 @@ extension `Object Code`.Hidden {
             }
         }
         spread(&sources, through: callers)
-        spread(&unknown, through: callers)
-        return functions.indices.map { index in
-            guard !sources[index].isEmpty else { return unknown[index] ? .unknown : .clean }
+        spread(&verdicts, through: callers)
+        for index in functions.indices where !sources[index].isEmpty {
             let function = functions[index]
-            return .hidden(
+            verdicts[index] = .hidden(
                 sources[index],
                 calls: function.calls.filter { call in
                     switch call.target {
@@ -46,6 +45,7 @@ extension `Object Code`.Hidden {
                 references: function.references.filter { isStorage($0.symbol) }
             )
         }
+        return verdicts
     }
 
     private static func spread(_ sources: inout [Set<Source>], through callers: [[Int]]) {
@@ -59,11 +59,11 @@ extension `Object Code`.Hidden {
         }
     }
 
-    private static func spread(_ marked: inout [Bool], through callers: [[Int]]) {
-        var pending = marked.indices.filter { marked[$0] }
+    private static func spread(_ verdicts: inout [Verdict], through callers: [[Int]]) {
+        var pending = verdicts.indices.filter { verdicts[$0] == .unknown }
         while let function = pending.popLast() {
-            for caller in callers[function] where !marked[caller] {
-                marked[caller] = true
+            for caller in callers[function] where verdicts[caller] != .unknown {
+                verdicts[caller] = .unknown
                 pending.append(caller)
             }
         }
