@@ -1,3 +1,5 @@
+import Standard_Library_Extensions
+
 extension `Object Code`.Hop {
     @frozen public enum Callee: Sendable, Hashable {
         case switches
@@ -13,7 +15,7 @@ extension `Object Code`.Hop {
         if name.hasPrefix("$s") {
             let isStandardLibrary = name.hasPrefix("$ss") || (name.hasPrefix("$sS") && !name.hasPrefix("$sSo"))
             guard isStandardLibrary else { return .unknown }
-            return name.hasSuffix("Tj") || name.contains("XE") ? .unknown : .clean
+            return name.hasSuffix("Tj") || name.range(of: "XE") != nil ? .unknown : .clean
         }
         if name == "swift_task_switch" { return .switches }
         if spawning.contains(name) { return .spawns }

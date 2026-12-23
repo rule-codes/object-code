@@ -1,3 +1,5 @@
+import Standard_Library_Extensions
+
 extension `Object Code`.Allocation {
     @frozen public enum Callee: Sendable, Hashable {
         case allocates
@@ -12,11 +14,11 @@ extension `Object Code`.Allocation {
         if name.hasPrefix("$s") {
             let isStandardLibrary = name.hasPrefix("$ss") || (name.hasPrefix("$sS") && !name.hasPrefix("$sSo"))
             guard isStandardLibrary else { return .unknown }
-            if name.hasSuffix("Tj") || Table.Fragment.unknown.contains(where: { name.contains($0) }) { return .unknown }
-            if !name.contains("deallocate"), Table.Fragment.allocating.contains(where: { name.contains($0) }) {
+            if name.hasSuffix("Tj") || Table.Fragment.unknown.contains(where: { name.range(of: $0) != nil }) { return .unknown }
+            if name.range(of: "deallocate") == nil, Table.Fragment.allocating.contains(where: { name.range(of: $0) != nil }) {
                 return .allocates
             }
-            return name.contains("XE") ? .unknown : .clean
+            return name.range(of: "XE") != nil ? .unknown : .clean
         }
         if Table.allocating.contains(name) { return .allocates }
         if Table.running.contains(name) { return .unknown }

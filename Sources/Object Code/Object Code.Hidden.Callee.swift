@@ -1,3 +1,5 @@
+import Standard_Library_Extensions
+
 extension `Object Code`.Hidden {
     @frozen public enum Callee: Sendable, Hashable {
         case source(Source)
@@ -13,7 +15,7 @@ extension `Object Code`.Hidden {
             if let source = foundation.first(where: { name.hasSuffix($0.suffix) })?.source { return .source(source) }
             let isStandardLibrary = name.hasPrefix("$ss") || (name.hasPrefix("$sS") && !name.hasPrefix("$sSo"))
             guard isStandardLibrary else { return .unknown }
-            return name.hasSuffix("Tj") || name.contains("XE") ? .unknown : .clean
+            return name.hasSuffix("Tj") || name.range(of: "XE") != nil ? .unknown : .clean
         }
         if let source = sources[name] { return .source(source) }
         if `Object Code`.Allocation.Table.running.contains(name) { return .unknown }

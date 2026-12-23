@@ -19,11 +19,13 @@ let package = Package(
         .package(url: "https://github.com/rule-codes/dwarf", branch: "main"),
         .package(url: "https://github.com/rule-codes/intel-sdm", branch: "main"),
         .package(url: "https://github.com/rule-codes/tis-elf", branch: "main"),
+        .package(url: "https://github.com/rule-codes/standard-library-extensions", branch: "main"),
     ],
     targets: [
         .target(
             name: "Object Code",
             dependencies: [
+                .product(name: "Standard Library Extensions", package: "standard-library-extensions"),
                 .product(name: "Apple Mach-O", package: "apple-mach-o"),
                 .product(name: "DWARF", package: "dwarf"),
                 .product(name: "Intel SDM", package: "intel-sdm"),
