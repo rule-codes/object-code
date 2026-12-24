@@ -232,7 +232,7 @@ extension `Object Code`.Flow.Pass {
 
     private mutating func load(_ into: [`Object Code`.Location], _ source: `Object Code`.Value, width: Int, at address: UInt64) {
         if source.isSecret { report(.address, at: address) }
-        if source.isLost, state.memory.values.contains(where: \.isSecret) { report(.unknown(.pointer), at: address) }
+        if source.places.isEmpty, state.memory.values.contains(where: \.isSecret) { report(.unknown(.pointer), at: address) }
         let word = into.count > 1 ? 8 : width
         let held = into.indices.map { index -> `Object Code`.Value in
             var value: `Object Code`.Value?

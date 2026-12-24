@@ -67,6 +67,14 @@ extension `Object Code.Secret Tests`.Test.Unit {
     }
 
     @Test(arguments: `Object Code.Secret Tests`.objects)
+    func `a read through a pointer of unknown origin is unknown once memory holds a secret`(object: [UInt8]) throws {
+        let verdict = try `Object Code.Secret Tests`.verdict("unknown_pointer", in: object)
+        #expect(verdict.leaks.isEmpty)
+        #expect(verdict.unknowns.contains { $0.kind == .unknown(.pointer) })
+        #expect(!verdict.isClean)
+    }
+
+    @Test(arguments: `Object Code.Secret Tests`.objects)
     func `a released value is no longer secret, and its release is shown`(object: [UInt8]) throws {
         let verdict = try `Object Code.Secret Tests`.verdict("released", in: object)
         #expect(verdict.findings.map(\.kind) == [.release])
