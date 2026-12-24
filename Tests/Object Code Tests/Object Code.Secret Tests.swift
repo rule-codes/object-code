@@ -92,6 +92,16 @@ extension `Object Code.Secret Tests`.Test.`Edge Case` {
         #expect(verdict.unknowns.isEmpty)
     }
 
+    @Test(arguments: `Object Code.Secret Tests`.objects)
+    func `a secret, and a pointer to one, in the register of a thrown error is followed over a call that does not throw`(object: [UInt8]) throws {
+        let leak = try `Object Code.Secret Tests`.verdict("kept_leak", in: object)
+        #expect(leak.findings.map(\.kind) == [.branch])
+        #expect(leak.findings.first?.line?.line == 38)
+        let repaired = try `Object Code.Secret Tests`.verdict("kept_repaired", in: object)
+        #expect(repaired.isClean, "\(repaired.findings)")
+        #expect(repaired.escapes)
+    }
+
     @Test
     func `an object without a mark has no verdict`() throws {
         let object = `Object Code.Graph ELF Tests`.object()

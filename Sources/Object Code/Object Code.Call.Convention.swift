@@ -5,6 +5,8 @@ extension `Object Code`.Call {
 extension `Object Code`.Call.Convention {
     static func stack(isARM: Bool) -> `Object Code`.Location { .general(isARM ? 31 : 4) }
 
+    static func error(isARM: Bool) -> `Object Code`.Location { .general(isARM ? 21 : 12) }
+
     static func arguments(isARM: Bool) -> [`Object Code`.Location] {
         (isARM ? [0, 1, 2, 3, 4, 5, 6, 7, 8, 20] : [7, 6, 2, 1, 8, 9, 0, 13]).map(`Object Code`.Location.general)
     }

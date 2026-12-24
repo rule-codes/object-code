@@ -9,7 +9,7 @@ extension `Object Code`.Flow {
 }
 
 extension `Object Code`.Flow.Passed {
-    init(_ caller: `Object Code`.State, arguments: [`Object Code`.Location], demanded: `Object Code`.Flow.Demand, stack: Int64?) {
+    init(_ caller: `Object Code`.State, arguments: [`Object Code`.Location], error: `Object Code`.Location, demanded: `Object Code`.Flow.Demand, stack: Int64?) {
         self.caller = caller
         self.stack = stack
         interesting = caller.regionsReachingSecret
@@ -22,6 +22,7 @@ extension `Object Code`.Flow.Passed {
         if let stack, demanded.ranges[.frame] != nil {
             pending.append((.frame, [`Object Code`.Place(region: .frame, offset: stack, isExact: true)]))
         }
+        state[error] = `Object Code`.Value(`Object Code`.Place(region: .entry(error.index), offset: 0, isExact: true))
         var seen: Set<`Object Code`.Region> = []
         while let (region, places) = pending.popLast() {
             guard seen.insert(region).inserted else { continue }

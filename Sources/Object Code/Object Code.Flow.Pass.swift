@@ -383,16 +383,17 @@ extension `Object Code`.Flow.Pass {
             clobber()
             return true
         }
+        let error = `Object Code`.Call.Convention.error(isARM: isARM)
         let inputs = flow.program.inputs(entry)
         let arguments = arguments.filter(inputs.contains)
         let stack = state[`Object Code`.Call.Convention.stack(isARM: isARM)].places.first
         let base = stack.flatMap { $0.region == .frame && $0.isExact ? $0.offset - (isARM || isTail ? 0 : 8) : nil }
         var demanded = flow.demands[entry] ?? `Object Code`.Flow.Demand()
-        var passed = `Object Code`.Flow.Passed(state, arguments: arguments, demanded: demanded, stack: base)
+        var passed = `Object Code`.Flow.Passed(state, arguments: arguments, error: error, demanded: demanded, stack: base)
         var summary = flow.summary(of: flow.key(entry, passed.state), depth: depth + 1)
         while let current = flow.demands[entry], current != demanded {
             demanded = current
-            passed = `Object Code`.Flow.Passed(state, arguments: arguments, demanded: demanded, stack: base)
+            passed = `Object Code`.Flow.Passed(state, arguments: arguments, error: error, demanded: demanded, stack: base)
             summary = flow.summary(of: flow.key(entry, passed.state), depth: depth + 1)
         }
         if summary.isCut { return unfollowed(.unknown(.depth), at: address) }
@@ -403,10 +404,12 @@ extension `Object Code`.Flow.Pass {
         for (region, content) in exit.memory where region != .frame {
             passed.merge(content, of: region, into: &state, from: address)
         }
+        let kept = state[error]
         clobber()
         for location in `Object Code`.Call.Convention.results(isARM: isARM) {
             state[location] = passed.returned(exit[location], from: address)
         }
+        if exit[error].places.contains(where: { $0.region == .entry(error.index) }) { state[error] = state[error].joined(kept) }
         return true
     }
 }
