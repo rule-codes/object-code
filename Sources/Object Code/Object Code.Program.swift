@@ -1,3 +1,5 @@
+import Standard_Library_Extensions
+
 extension `Object Code` {
     internal final class Program {
         let images: [Image]
@@ -24,7 +26,7 @@ extension `Object Code`.Program {
             let functions = Set(
                 image.marks.filter { $0.value.contains { !$0.isRelease } }.keys.compactMap { address in
                     image.unit.function(at: address).map { image.unit.functions[$0] }.flatMap { function in
-                        function.name.contains(Self.mark) ? nil : function.start
+                        function.name.range(of: Self.mark) != nil ? nil : function.start
                     }
                 }
             )

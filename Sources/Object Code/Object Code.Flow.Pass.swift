@@ -1,3 +1,5 @@
+import Standard_Library_Extensions
+
 extension `Object Code`.Flow {
     internal struct Pass {
         let flow: `Object Code`.Flow
@@ -318,7 +320,7 @@ extension `Object Code`.Flow.Pass {
         case .stops: return false
 
         case .harmless:
-            let isCustom = symbol.contains("_x")
+            let isCustom = symbol.range(of: "_x") != nil
             if !isCustom { clobber() }
 
         case .argument(let index):
