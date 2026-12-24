@@ -209,7 +209,7 @@ extension `Object Code`.Unit {
         )
     }
 
-    private static func bases(of file: TIS.ELF.File) -> [Int: UInt64] {
+    static func bases(of file: TIS.ELF.File) -> [Int: UInt64] {
         var bases: [Int: UInt64] = [:]
         var next: UInt64 = 0x1000
         for (index, section) in file.sections.enumerated() where section.isAllocated {

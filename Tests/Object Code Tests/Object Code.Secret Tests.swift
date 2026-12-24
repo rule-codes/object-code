@@ -1,0 +1,92 @@
+import Object_Code
+import Testing
+
+enum `Object Code.Secret Tests` {}
+
+extension `Object Code.Secret Tests` {
+    @Suite
+    struct Test {
+        @Suite struct Unit {}
+        @Suite struct `Edge Case` {}
+    }
+
+    static let objects = [
+        `Object Code.Secret Fixture`.elfAMD64, `Object Code.Secret Fixture`.elfAArch64, `Object Code.Secret Fixture`.machOArm64,
+    ]
+
+    static func verdict(_ function: String, in object: [UInt8]) throws -> `Object Code`.Secret.Verdict {
+        let verdicts = try `Object Code`.Secret.verdicts(reading: [(label: "fixture.o", bytes: object)])
+        return try #require(verdicts.first { $0.function == function || $0.function == "_" + function })
+    }
+}
+
+extension `Object Code.Secret Tests`.Test.Unit {
+    @Test(arguments: `Object Code.Secret Tests`.objects)
+    func `a branch, an address and a division on a secret are each found at their line`(object: [UInt8]) throws {
+        for (function, kind, line) in [
+            ("branch_leak", `Object Code`.Secret.Finding.Kind.branch, 8), ("address_leak", .address, 10), ("time_leak", .time, 12),
+            ("memory_leak", .branch, 23), ("stack_leak", .address, 25),
+        ] {
+            let verdict = try `Object Code.Secret Tests`.verdict(function, in: object)
+            #expect(verdict.findings.map(\.kind) == [kind], "\(function)")
+            #expect(verdict.findings.first?.function == verdict.function)
+            #expect(verdict.findings.first?.line?.line == UInt64(line), "\(function)")
+            #expect(!verdict.isClean)
+        }
+    }
+
+    @Test(arguments: `Object Code.Secret Tests`.objects)
+    func `the repaired form of each leak passes`(object: [UInt8]) throws {
+        for function in [
+            "branch_repaired", "address_repaired", "time_repaired", "deep_repaired", "memory_repaired", "stack_repaired",
+        ] {
+            let verdict = try `Object Code.Secret Tests`.verdict(function, in: object)
+            #expect(verdict.isClean, "\(function): \(verdict.findings)")
+            #expect(verdict.marks.count == 1)
+        }
+    }
+
+    @Test(arguments: `Object Code.Secret Tests`.objects)
+    func `a leak two calls deep is named in the function that holds it`(object: [UInt8]) throws {
+        let verdict = try `Object Code.Secret Tests`.verdict("deep_leak", in: object)
+        #expect(verdict.leaks.map(\.kind) == [.branch])
+        #expect(verdict.leaks.first?.function.hasSuffix("inner") == true)
+        #expect(verdict.leaks.first?.line?.line == 14)
+    }
+
+    @Test(arguments: `Object Code.Secret Tests`.objects)
+    func `a call that cannot be followed is unknown, never clean`(object: [UInt8]) throws {
+        let named = try `Object Code.Secret Tests`.verdict("unknown_call", in: object)
+        #expect(named.leaks.isEmpty)
+        #expect(!named.isClean)
+        let symbols = named.unknowns.map { finding in if case .unknown(.call(let symbol)) = finding.kind { symbol } else { "" } }
+        #expect(symbols == ["given"] || symbols == ["_given"])
+        let pointer = try `Object Code.Secret Tests`.verdict("unknown_value", in: object)
+        #expect(pointer.findings.map(\.kind) == [.unknown(.indirect)])
+        #expect(!pointer.isClean)
+    }
+
+    @Test(arguments: `Object Code.Secret Tests`.objects)
+    func `a released value is no longer secret, and its release is shown`(object: [UInt8]) throws {
+        let verdict = try `Object Code.Secret Tests`.verdict("released", in: object)
+        #expect(verdict.findings.map(\.kind) == [.release])
+        #expect(verdict.isClean)
+        #expect(!verdict.escapes)
+        #expect(try `Object Code.Secret Tests`.verdict("time_repaired", in: object).escapes)
+    }
+}
+
+extension `Object Code.Secret Tests`.Test.`Edge Case` {
+    @Test(arguments: `Object Code.Secret Tests`.objects)
+    func `a leak inside functions that call each other is found`(object: [UInt8]) throws {
+        let verdict = try `Object Code.Secret Tests`.verdict("recursive_leak", in: object)
+        #expect(verdict.leaks.contains { $0.kind == .branch && $0.line?.line == 28 })
+        #expect(verdict.unknowns.isEmpty)
+    }
+
+    @Test
+    func `an object without a mark has no verdict`() throws {
+        let object = `Object Code.Graph ELF Tests`.object()
+        #expect(try `Object Code`.Secret.verdicts(reading: [(label: "f.o", bytes: object)]).isEmpty)
+    }
+}

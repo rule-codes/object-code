@@ -1,0 +1,27 @@
+extension `Object Code`.Call {
+    internal enum Convention {}
+}
+
+extension `Object Code`.Call.Convention {
+    static func stack(isARM: Bool) -> `Object Code`.Location { .general(isARM ? 31 : 4) }
+
+    static func arguments(isARM: Bool) -> [`Object Code`.Location] {
+        (isARM ? [0, 1, 2, 3, 4, 5, 6, 7, 8, 20] : [7, 6, 2, 1, 8, 9, 0, 13]).map(`Object Code`.Location.general)
+    }
+
+    static func vectors(isARM: Bool) -> [`Object Code`.Location] {
+        (0..<8).flatMap { [`Object Code`.Location.low($0), .high($0)] }
+    }
+
+    static func passed(isARM: Bool) -> [`Object Code`.Location] { arguments(isARM: isARM) + vectors(isARM: isARM) }
+
+    static func results(isARM: Bool) -> [`Object Code`.Location] {
+        (isARM ? [0, 1, 2, 3, 4, 5, 6, 7, 21] : [0, 2, 1, 8, 12]).map(`Object Code`.Location.general) + vectors(isARM: isARM)
+    }
+
+    static func clobbered(isARM: Bool) -> [`Object Code`.Location] {
+        (isARM ? Array(0...18) : [0, 1, 2, 6, 7, 8, 9, 10, 11]).map(`Object Code`.Location.general)
+            + (0..<32).flatMap { [`Object Code`.Location.low($0), .high($0)] }
+            + [.flags, .scratch, .other]
+    }
+}

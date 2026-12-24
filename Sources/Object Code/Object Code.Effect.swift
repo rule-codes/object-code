@@ -1,0 +1,49 @@
+extension `Object Code` {
+    internal enum Effect: Hashable {
+        case constant(Location, Int64)
+        case move(Location, Location)
+        case offset(Location, Location, Int64)
+        case mask(Location, [Location])
+        case sum(Location, Location, Location)
+        case difference(Location, Location, Location)
+        case mix(Location, [Location])
+        case byte(Location, Location)
+        case insert(Location, Location)
+        case narrow(Location, Location)
+        case scale(Location, Location, Int64)
+        case bound(Location, Int64)
+        case compare(Location, Int64)
+        case order(Location, Location)
+        case choose(Location, [Location], by: [Location])
+        case address(Location, Address)
+        case load([Location], Address, width: Int)
+        case store([Location], Address, width: Int)
+        case time([Location])
+        case unknown([Location])
+    }
+}
+
+extension `Object Code`.Effect {
+    var reads: [`Object Code`.Location] {
+        switch self {
+        case .constant, .bound, .compare, .order: []
+        case .move(_, let from), .offset(_, let from, _), .narrow(_, let from), .byte(_, let from), .insert(_, let from), .scale(_, let from, _): [from]
+        case .mask(_, let from), .mix(_, let from), .time(let from), .unknown(let from): from
+        case .sum(_, let left, let right), .difference(_, let left, let right): [left, right]
+        case .choose(_, let from, let conditions): from + conditions
+        case .address(_, let address), .load(_, let address, _): address.locations
+        case .store(let from, let address, _): from + address.locations
+        }
+    }
+
+    var writes: [`Object Code`.Location] {
+        switch self {
+        case .constant(let into, _), .move(let into, _), .offset(let into, _, _), .mask(let into, _), .sum(let into, _, _),
+            .difference(let into, _, _), .narrow(let into, _), .byte(let into, _), .insert(let into, _), .scale(let into, _, _), .mix(let into, _), .choose(let into, _, _), .address(let into, _):
+            [into]
+
+        case .load(let into, _, _): into
+        case .store, .time, .unknown, .bound, .compare, .order: []
+        }
+    }
+}

@@ -1,0 +1,412 @@
+extension `Object Code`.Flow {
+    internal struct Pass {
+        let flow: `Object Code`.Flow
+        let key: Key
+        let body: `Object Code`.Program.Body
+        let depth: Int
+        let image: `Object Code`.Image
+        let isARM: Bool
+        var state: `Object Code`.State
+        var result = Summary()
+        var compared: (location: `Object Code`.Location, limit: Int64)?
+        var refined: [UInt64: (location: `Object Code`.Location, condition: `Object Code`.Condition, limit: Int64, isLoop: Bool)] = [:]
+
+        init(flow: `Object Code`.Flow, key: Key, body: `Object Code`.Program.Body, depth: Int) {
+            self.flow = flow
+            self.key = key
+            self.body = body
+            self.depth = depth
+            image = flow.program.images[key.entry.image]
+            isARM = image.isARM
+            state = key.state
+        }
+    }
+}
+
+extension `Object Code`.Flow.Pass {
+    mutating func run() -> `Object Code`.Flow.Summary {
+        var entry = key.state
+        entry[`Object Code`.Call.Convention.stack(isARM: isARM)] = `Object Code`.Value(
+            `Object Code`.Place(region: .frame, offset: 0, isExact: true)
+        )
+        var states: [UInt64: `Object Code`.State] = [key.entry.address: entry]
+        var pending: Set<UInt64> = [key.entry.address]
+        if !body.isComplete { report(.unknown(.instruction), at: key.entry.address) }
+        while let start = pending.min() {
+            pending.remove(start)
+            guard let held = states[start], var position = body.positions[start] else { continue }
+            state = held
+            compared = nil
+            var isLive = true
+            while isLive, position < body.instructions.count, flow.steps < `Object Code`.Flow.limit {
+                let instruction = body.instructions[position]
+                flow.steps += 1
+                for mark in image.marks[instruction.address] ?? [] { apply(mark, at: instruction.address) }
+                for effect in instruction.effects { apply(effect, at: instruction.address) }
+                refined = [:]
+                let successors = follow(instruction)
+                position += 1
+                isLive = successors == [instruction.next] && !body.leaders.contains(instruction.next)
+                guard !isLive else { continue }
+                for successor in successors where body.positions[successor] != nil {
+                    let next = successors.count == 2 ? refine(for: successor) : state
+                    if states[successor]?.join(next, limits: body.limits) ?? true {
+                        if states[successor] == nil { states[successor] = next }
+                        pending.insert(successor)
+                    }
+                }
+            }
+        }
+        if flow.steps >= `Object Code`.Flow.limit { report(.unknown(.depth), at: key.entry.address) }
+        return result
+    }
+
+    mutating func report(_ kind: `Object Code`.Secret.Finding.Kind, at address: UInt64) {
+        result.findings.insert(`Object Code`.Flow.Site(kind: kind, function: key.entry, address: address))
+    }
+
+    private func refine(for successor: UInt64) -> `Object Code`.State {
+        guard let (location, condition, limit, isLoop) = refined[successor],
+            let bound = condition.bound(against: limit, isLoop: isLoop), bound > 0, bound <= `Object Code`.Bound.largest,
+            state[location].constant == nil
+        else { return state }
+        var next = state
+        next[location].limit = min(next[location].limit ?? bound, bound)
+        return next
+    }
+
+    private mutating func leave() {
+        let exit = state.trimmed(to: `Object Code`.Call.Convention.results(isARM: isARM))
+        if result.exit == nil { result.exit = exit } else { _ = result.exit?.join(exit) }
+    }
+
+    private func isInside(_ target: `Object Code`.Target) -> UInt64? {
+        if case .address(let address) = target, body.positions[address] != nil { address } else { nil }
+    }
+
+    private mutating func follow(_ instruction: `Object Code`.Instruction) -> [UInt64] {
+        switch instruction.control {
+        case .next: return [instruction.next]
+
+        case .jump(let target):
+            if let address = isInside(target) { return [address] }
+            if call(target, at: instruction.address, isTail: true) { leave() }
+            return []
+
+        case .branch(let target, let conditions, let condition):
+            let inside = isInside(target)
+            if conditions.contains(where: { state[$0].isSecret }), !body.isGuard(inside), !body.isGuard(instruction.next) {
+                let isTrap = (inside.map(body.endsInTrap) ?? false) || body.endsInTrap(from: instruction.next)
+                report(isTrap ? .trap : .branch, at: instruction.address)
+            }
+            if let inside {
+                if let compared, let condition {
+                    refined[inside] = (compared.location, condition, compared.limit, inside <= instruction.address)
+                    refined[instruction.next] = (compared.location, condition.opposite, compared.limit, false)
+                }
+                return [instruction.next, inside]
+            }
+            let held = state
+            if call(target, at: instruction.address, isTail: true) { leave() }
+            state = held
+            return [instruction.next]
+
+        case .call(let target): return call(target, at: instruction.address, isTail: false) ? [instruction.next] : []
+
+        case .callValue(let location):
+            return call(state[location], at: instruction.address, isTail: false) ? [instruction.next] : []
+
+        case .jumpValue(let location):
+            let value = state[location]
+            if value.isSecret { report(.branch, at: instruction.address) }
+            let isTable = value.places.contains { !$0.isExact && $0.region.isGlobal }
+            if isTable { return body.leaders.sorted() }
+            if call(value, at: instruction.address, isTail: true) { leave() }
+            return []
+
+        case .end:
+            leave()
+            return []
+
+        case .trap: return []
+        }
+    }
+}
+
+extension `Object Code`.Flow.Pass {
+    private func place(of target: `Object Code`.Target) -> `Object Code`.Place {
+        let resolved = flow.program.resolve(target, in: key.entry.image)
+        return `Object Code`.Place(region: resolved.region, offset: resolved.offset, isExact: true)
+    }
+
+    private func value(of address: `Object Code`.Address) -> `Object Code`.Value { state.places(of: address, resolve: place) }
+
+    private mutating func apply(_ mark: `Object Code`.Secret.Mark, at address: UInt64) {
+        let location = `Object Code`.Location.general(mark.register)
+        if mark.isRelease {
+            let wasSecret = mark.isWord ? state[location].isSecret : reachesSecret(state[location])
+            if wasSecret { report(.release, at: address) }
+        }
+        if mark.isWord {
+            state[location].isSecret = !mark.isRelease
+            state[location].isClearBelow = false
+        } else {
+            if state[location].places.isEmpty { report(.unknown(.pointer), at: address) }
+            for place in state[location].places { state.expose(place, isSecret: !mark.isRelease) }
+        }
+    }
+
+    func demand(_ place: `Object Code`.Place, width: Int64) {
+        flow.demands[key.entry, default: `Object Code`.Flow.Demand()].insert(place, width: width)
+    }
+
+    func reachesSecret(_ value: `Object Code`.Value) -> Bool {
+        let reached = state.reach(value)
+        for place in reached.places { demand(`Object Code`.Place(region: place.region, offset: place.offset, isExact: false), width: 0) }
+        return reached.isSecret
+    }
+
+    private func isSecret(_ locations: [`Object Code`.Location]) -> Bool { locations.contains { state[$0].isSecret } }
+
+    private mutating func apply(_ effect: `Object Code`.Effect, at address: UInt64) {
+        if let location = compared?.location, effect.writes.contains(location) || effect.writes.contains(.flags) { compared = nil }
+        switch effect {
+        case .constant(let into, let value): state[into] = `Object Code`.Value(constant: value)
+        case .move(let into, let from): state[into] = state[from]
+        case .offset(let into, let from, let distance): state[into] = `Object Code`.State.offset(state[from], by: distance)
+
+        case .mask(let into, let from):
+            var value = `Object Code`.Value(isSecret: isSecret(from), isLost: from.contains { state[$0].isLost })
+            for location in from { for place in state[location].places { value.insert(place) } }
+            state[into] = value
+
+        case .sum(let into, let left, let right): state[into] = `Object Code`.State.sum(state[left], state[right])
+        case .difference(let into, let left, let right): state[into] = `Object Code`.State.difference(state[left], state[right])
+
+        case .mix(let into, let from):
+            state[into] = `Object Code`.Value(isSecret: isSecret(from))
+
+        case .narrow(let into, let from):
+            var value = state[from]
+            value.places = []
+            value.isLost = false
+            if let constant = value.constant, constant < 0 || constant > 0xFFFF_FFFF { value.constant = nil }
+            state[into] = value
+
+        case .byte(let into, let from):
+            let held = state[from]
+            let isWhole = held.constant.map { $0 >= 0 && $0 < 256 } ?? true
+            state[into] = `Object Code`.Value(
+                isSecret: held.isSecretBelow,
+                constant: isWhole ? held.constant : nil,
+                limit: min(held.limit ?? 256, 256)
+            )
+
+        case .insert(let into, let from):
+            let held = state[into]
+            let value = state[from]
+            let isSecret = held.isSecret || value.isSecret
+            state[into] = `Object Code`.Value(isSecret: isSecret, isClearBelow: isSecret && !value.isSecretBelow)
+
+        case .scale(let into, let from, let factor): state[into] = `Object Code`.State.scaled(state[from], by: factor)
+
+        case .bound(let into, let limit):
+            guard state[into].constant == nil else { return }
+            state[into].limit = min(state[into].limit ?? limit, limit)
+
+        case .compare(let location, let limit): compared = (location, limit)
+        case .order(let location, let other): if let limit = state[other].constant { compared = (location, limit) }
+
+        case .choose(let into, let from, let conditions):
+            var value = state[from[0]]
+            for location in from.dropFirst() { value = value.joined(state[location]) }
+            state[into] = value.secret(isSecret(conditions))
+
+        case .address(let into, let address): state[into] = value(of: address)
+        case .load(let into, let place, let width): load(into, value(of: place), width: width, at: address)
+        case .store(let from, let place, let width): store(from, value(of: place), width: width, at: address)
+        case .time(let inputs): if isSecret(inputs) { report(.time, at: address) }
+        case .unknown(let inputs): if isSecret(inputs) { report(.unknown(.instruction), at: address) }
+        }
+    }
+
+    private mutating func load(_ into: [`Object Code`.Location], _ source: `Object Code`.Value, width: Int, at address: UInt64) {
+        if source.isSecret { report(.address, at: address) }
+        if source.isLost, state.memory.values.contains(where: \.isSecret) { report(.unknown(.pointer), at: address) }
+        let word = into.count > 1 ? 8 : width
+        let held = into.indices.map { index -> `Object Code`.Value in
+            var value: `Object Code`.Value?
+            for place in source.places {
+                let read = read(place.moved(by: Int64(index * 8)), width: word)
+                value = value?.joined(read) ?? read
+            }
+            return (value ?? .open).secret(source.isSecret)
+        }
+        for (location, value) in zip(into, held) {
+            state[location] = value
+            if width < 4, value.constant == nil { state[location].limit = min(value.limit ?? 1 << Int64(8 * width), 1 << Int64(8 * width)) }
+        }
+    }
+
+    private mutating func read(_ place: `Object Code`.Place, width: Int) -> `Object Code`.Value {
+        demand(place, width: Int64(width))
+        if place.isExact, width == 8, let entry = flow.program.address(of: place.region, offset: place.offset),
+            let relocation = flow.program.images[entry.image].relocations[entry.address]
+        {
+            let resolved = flow.program.resolve(relocation.target, in: entry.image)
+            return `Object Code`.Value(`Object Code`.Place(region: resolved.region, offset: resolved.offset, isExact: true))
+        }
+        return state.read(place, width: width)
+    }
+
+    private mutating func store(_ from: [`Object Code`.Location], _ target: `Object Code`.Value, width: Int, at address: UInt64) {
+        if target.isSecret { report(.address, at: address) }
+        let word = from.count > 1 ? 8 : width
+        for (index, location) in from.enumerated() {
+            let value = state[location]
+            if value.isSecret, target.places.isEmpty { report(.unknown(.pointer), at: address) }
+            if value.isSecret, target.places.contains(where: \.isEndless) { report(.unknown(.extent), at: address) }
+            for place in target.places {
+                state.write(value, to: place.moved(by: Int64(index * 8)), width: word, isAlone: target.places.count == 1)
+            }
+        }
+    }
+}
+
+extension `Object Code`.Flow.Pass {
+    mutating func call(_ target: `Object Code`.Target, at address: UInt64, isTail: Bool) -> Bool {
+        let resolved = flow.program.resolve(target, in: key.entry.image)
+        if case .symbol(let name) = resolved.region.kind { return external(name, at: address) }
+        guard let entry = flow.program.address(of: resolved.region, offset: resolved.offset), flow.program.function(at: entry) != nil else {
+            return unfollowed(.unknown(.indirect), at: address)
+        }
+        return call(entry, at: address, isTail: isTail)
+    }
+
+    mutating func call(_ value: `Object Code`.Value, at address: UInt64, isTail: Bool) -> Bool {
+        if value.isSecret { report(.branch, at: address) }
+        guard value.places.count == 1, let place = value.places.first, place.isExact else {
+            return unfollowed(.unknown(.indirect), at: address)
+        }
+        if case .symbol(let name) = place.region.kind, place.offset == 0 { return external(name, at: address) }
+        guard let entry = flow.program.address(of: place.region, offset: place.offset), flow.program.function(at: entry) != nil else {
+            return unfollowed(.unknown(.indirect), at: address)
+        }
+        return call(entry, at: address, isTail: isTail)
+    }
+
+    private var arguments: [`Object Code`.Location] { `Object Code`.Call.Convention.passed(isARM: isARM) }
+
+    private mutating func clobber() {
+        for location in `Object Code`.Call.Convention.clobbered(isARM: isARM) { state[location] = .open }
+    }
+
+    private mutating func unfollowed(_ kind: `Object Code`.Secret.Finding.Kind, at address: UInt64) -> Bool {
+        let given = arguments.contains { reachesSecret(state[$0]) }
+        if given { report(kind, at: address) }
+        clobber()
+        for location in `Object Code`.Call.Convention.results(isARM: isARM) where given { state[location].isSecret = true }
+        return true
+    }
+
+    private mutating func external(_ symbol: String, at address: UInt64) -> Bool {
+        let general = `Object Code`.Call.Convention.arguments(isARM: isARM)
+        let held = general.map { state[$0] }
+        let result = `Object Code`.Location.general(0)
+        let second = `Object Code`.Location.general(isARM ? 1 : 2)
+        switch `Object Code`.Secret.Callee(symbol) {
+        case .stops: return false
+
+        case .harmless:
+            let isCustom = symbol.contains("_x")
+            if !isCustom { clobber() }
+
+        case .argument(let index):
+            clobber()
+            state[result] = held[index]
+
+        case .allocation:
+            clobber()
+            let fresh = `Object Code`.Place(region: .allocation([address]), offset: 0, isExact: true)
+            state[result] = `Object Code`.Value(fresh)
+            state[second] = `Object Code`.Value(fresh)
+
+        case .copy(let into, let from, let count):
+            if held[count].isSecret { report(.time, at: address) }
+            if held[into].places.contains(where: \.isEndless), reachesSecret(held[from]) { report(.unknown(.extent), at: address) }
+            copy(held[from], to: held[into], count: held[count].constant)
+            clobber()
+            state[result] = held[into]
+
+        case .reallocation:
+            let fresh = `Object Code`.Value(`Object Code`.Place(region: .allocation([address]), offset: 0, isExact: true))
+            copy(held[0], to: fresh, count: nil)
+            clobber()
+            state[result] = fresh
+
+        case .comparison:
+            let given = held.prefix(2).contains { reachesSecret($0) }
+            if given { report(.time, at: address) }
+            clobber()
+            state[result].isSecret = given
+
+        case .unknown: return unfollowed(.unknown(.call(symbol)), at: address)
+        }
+        return true
+    }
+
+    private mutating func copy(_ source: `Object Code`.Value, to target: `Object Code`.Value, count: Int64?) {
+        for from in source.places {
+            demand(from, width: count ?? `Object Code`.Flow.Demand.end)
+            let content = state.memory[from.region] ?? `Object Code`.Content()
+            for into in target.places {
+                for (offset, value) in content.cells.sorted(by: { $0.key < $1.key }) where offset > from.offset - 8 {
+                    if let count, from.isExact, offset >= from.offset + count { continue }
+                    var place = into.moved(by: offset - from.offset)
+                    place.isExact = into.isExact && from.isExact
+                    state.write(value, to: place, width: 8, isAlone: false)
+                }
+                if let rest = content.rest {
+                    var place = into.moved(by: max(0, content.from - from.offset))
+                    place.isExact = false
+                    state.write(rest, to: place, width: 8, isAlone: false)
+                }
+            }
+        }
+    }
+}
+
+extension `Object Code`.Flow.Pass {
+    private mutating func call(_ entry: `Object Code`.Program.Entry, at address: UInt64, isTail: Bool) -> Bool {
+        let image = flow.program.images[entry.image]
+        if let index = flow.program.function(at: entry), case .harmless = `Object Code`.Secret.Callee(image.unit.functions[index].name) {
+            clobber()
+            return true
+        }
+        let inputs = flow.program.inputs(entry)
+        let arguments = arguments.filter(inputs.contains)
+        let stack = state[`Object Code`.Call.Convention.stack(isARM: isARM)].places.first
+        let base = stack.flatMap { $0.region == .frame && $0.isExact ? $0.offset - (isARM || isTail ? 0 : 8) : nil }
+        var demanded = flow.demands[entry] ?? `Object Code`.Flow.Demand()
+        var passed = `Object Code`.Flow.Passed(state, arguments: arguments, demanded: demanded, stack: base)
+        var summary = flow.summary(of: flow.key(entry, passed.state), depth: depth + 1)
+        while let current = flow.demands[entry], current != demanded {
+            demanded = current
+            passed = `Object Code`.Flow.Passed(state, arguments: arguments, demanded: demanded, stack: base)
+            summary = flow.summary(of: flow.key(entry, passed.state), depth: depth + 1)
+        }
+        if summary.isCut { return unfollowed(.unknown(.depth), at: address) }
+        for (place, width) in passed.demands { demand(place, width: width) }
+        result.findings.formUnion(summary.findings)
+        result.lowest = min(result.lowest, summary.lowest)
+        guard let exit = summary.exit else { return false }
+        for (region, content) in exit.memory where region != .frame {
+            passed.merge(content, of: region, into: &state, from: address)
+        }
+        clobber()
+        for location in `Object Code`.Call.Convention.results(isARM: isARM) {
+            state[location] = passed.returned(exit[location], from: address)
+        }
+        return true
+    }
+}

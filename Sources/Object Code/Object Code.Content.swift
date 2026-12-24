@@ -1,0 +1,43 @@
+extension `Object Code` {
+    internal struct Content: Sendable, Hashable {
+        var cells: [Int64: Value] = [:]
+        var rest: Value?
+        var from: Int64 = 0
+    }
+}
+
+extension `Object Code`.Content {
+    var isSecret: Bool { rest?.isSecret == true || cells.values.contains(where: \.isSecret) }
+
+    mutating func spread(_ value: `Object Code`.Value, from offset: Int64) {
+        from = rest == nil ? offset : min(from, offset)
+        rest = rest?.joined(value) ?? value
+    }
+
+    mutating func spread(_ value: `Object Code`.Value, over place: `Object Code`.Place, width: Int, in region: `Object Code`.Region) {
+        guard let reach = place.reach, reach <= (region.isAllocation ? 64 : 1024) else { return spread(value, from: place.offset) }
+        let narrow = width == 8 ? value : `Object Code`.Value(isSecret: value.isSecret)
+        for offset in stride(from: place.offset & ~7, to: place.until + Int64(width) - 1, by: 8) {
+            cells[offset] = (cells[offset] ?? Self.absent(region, offset) ?? .open).joined(narrow)
+        }
+    }
+
+    func covers(_ offset: Int64) -> `Object Code`.Value? { offset >= from ? rest : nil }
+
+    func joined(_ other: Self, in region: `Object Code`.Region) -> Self {
+        guard self != other else { return self }
+        var content = self
+        for (offset, value) in other.cells {
+            content.cells[offset] = (cells[offset] ?? Self.absent(region, offset)).map { $0.joined(value) } ?? value
+        }
+        for (offset, value) in cells where other.cells[offset] == nil {
+            if let absent = Self.absent(region, offset) { content.cells[offset] = value.joined(absent) }
+        }
+        if let rest = other.rest { content.spread(rest, from: other.from) }
+        return content
+    }
+
+    static func absent(_ region: `Object Code`.Region, _ offset: Int64) -> `Object Code`.Value? {
+        region.isOwn ? nil : `Object Code`.Value(`Object Code`.Place(region: region.loaded(at: offset), offset: 0, isExact: true))
+    }
+}

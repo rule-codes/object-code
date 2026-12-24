@@ -1,0 +1,219 @@
+extension `Object Code` {
+    internal struct State: Sendable, Hashable {
+        var registers = [Value](repeating: .open, count: Location.count)
+        var memory: [Region: Content] = [:]
+    }
+}
+
+extension `Object Code`.State {
+    subscript(location: `Object Code`.Location) -> `Object Code`.Value {
+        get { registers[location.index] }
+        set { if location != .zero { registers[location.index] = newValue } }
+    }
+
+    mutating func join(_ other: Self, limits: [Int64] = []) -> Bool {
+        guard self != other else { return false }
+        let before = self
+        for index in registers.indices where registers[index] != other.registers[index] {
+            registers[index] = registers[index].joined(other.registers[index], limits: limits)
+        }
+        for (region, content) in other.memory {
+            memory[region] = (memory[region] ?? `Object Code`.Content()).joined(content, in: region)
+        }
+        return self != before
+    }
+}
+
+extension `Object Code`.State {
+    func places(of address: `Object Code`.Address, resolve: (`Object Code`.Target) -> `Object Code`.Place) -> `Object Code`.Value {
+        var value = `Object Code`.Value()
+        if let target = address.target {
+            value = `Object Code`.Value(resolve(target))
+        } else if let base = address.base {
+            value = self[base]
+        } else {
+            value.constant = 0
+        }
+        if address.target != nil, let base = address.base { value = Self.sum(value, self[base]) }
+        if let index = address.index { value = Self.sum(value, Self.scaled(self[index], by: address.scale)) }
+        return Self.offset(value, by: address.displacement)
+    }
+
+    static func offset(_ value: `Object Code`.Value, by distance: Int64) -> `Object Code`.Value {
+        var value = value
+        value.constant = value.constant.map { $0 &+ distance }
+        value.limit = value.limit.map { max($0 + max(distance, 0), 1) }
+        if let limit = value.limit, limit > `Object Code`.Bound.largest { value.limit = nil }
+        value.places = value.places.map { $0.moved(by: distance) }
+        return value
+    }
+
+    static func scaled(_ value: `Object Code`.Value, by factor: Int64) -> `Object Code`.Value {
+        guard factor != 1 else { return value }
+        return `Object Code`.Value(
+            isSecret: value.isSecret,
+            constant: value.constant.map { $0 &* factor },
+            limit: `Object Code`.Bound.scaled(value.limit, by: factor)
+        )
+    }
+
+    static func sum(_ left: `Object Code`.Value, _ right: `Object Code`.Value) -> `Object Code`.Value {
+        if let distance = right.constant { return offset(left, by: distance).secret(right.isSecret) }
+        if let distance = left.constant { return offset(right, by: distance).secret(left.isSecret) }
+        let isLost = (left.isLost && right.places.isEmpty) || (right.isLost && left.places.isEmpty)
+        var value = `Object Code`.Value(isSecret: left.isSecret || right.isSecret, isLost: isLost)
+        let bases = bases(left, right)
+        let distance = left.places.isEmpty ? left.bound : right.places.isEmpty ? right.bound : nil
+        for place in bases { value.insert(place.moved(within: distance)) }
+        if bases.isEmpty { value.limit = `Object Code`.Bound.sum(left.bound, right.bound) }
+        return value
+    }
+
+    private static func bases(_ left: `Object Code`.Value, _ right: `Object Code`.Value) -> [`Object Code`.Place] {
+        let places = left.places + right.places
+        let known = places.filter { !$0.region.isLoaded }
+        return known.isEmpty ? places : known
+    }
+
+    static func difference(_ left: `Object Code`.Value, _ right: `Object Code`.Value) -> `Object Code`.Value {
+        if let distance = right.constant { return offset(left, by: 0 &- distance).secret(right.isSecret) }
+        var value = `Object Code`.Value(isSecret: left.isSecret || right.isSecret, isLost: left.isLost)
+        for place in left.places { value.insert(place.movedBack) }
+        return value
+    }
+}
+
+extension `Object Code`.State {
+    func read(_ place: `Object Code`.Place, width: Int) -> `Object Code`.Value {
+        let content = memory[place.region] ?? `Object Code`.Content()
+        let isWhole = width == 8 && place.offset & 7 == 0
+        guard place.isExact else {
+            var value = `Object Code`.Content.absent(place.region, `Object Code`.Place.lowest) ?? .open
+            if let rest = content.rest, content.from < place.until + Int64(width) { value = value.joined(rest) }
+            for (offset, cell) in content.cells where offset > place.offset - 8 && offset < place.until + Int64(width) - 1 {
+                value = value.joined(cell)
+            }
+            return isWhole ? value : `Object Code`.Value(isSecret: value.isSecret)
+        }
+        let first = place.offset & ~7
+        var value = content.cells[first] ?? `Object Code`.Content.absent(place.region, first) ?? .open
+        if let rest = content.covers(first) ?? content.covers(place.offset) { value = value.joined(rest) }
+        guard !isWhole else { return value }
+        let last = (place.offset + Int64(width) - 1) & ~7
+        let isSecret = value.isSecret || content.cells[last]?.isSecret == true || content.covers(last)?.isSecret == true
+        return `Object Code`.Value(isSecret: isSecret, constant: first == last && place.offset == first ? value.constant : nil)
+    }
+
+    mutating func write(_ value: `Object Code`.Value, to place: `Object Code`.Place, width: Int, isAlone: Bool) {
+        guard place.region != .emptyArray else { return }
+        var content = memory[place.region] ?? `Object Code`.Content()
+        defer { memory[place.region] = content }
+        guard place.isExact else {
+            content.spread(value, over: place, width: width, in: place.region)
+            return
+        }
+        let first = place.offset & ~7
+        if width == 8, first == place.offset, isAlone, place.region == .frame {
+            content.cells[first] = value
+            return
+        }
+        for offset in Set([first, (place.offset + Int64(width) - 1) & ~7]) {
+            let held = content.cells[offset]
+            if width == 8, first == place.offset, isAlone, place.region.isAllocation {
+                content.cells[offset] = held?.joined(value) ?? value
+            } else if width == 8, first == place.offset, isAlone, !place.region.isGlobal {
+                content.cells[offset] = value.secret(held?.isSecret == true)
+            } else {
+                let narrow = width == 8 ? value : `Object Code`.Value(isSecret: value.isSecret)
+                content.cells[offset] = (held ?? `Object Code`.Content.absent(place.region, offset) ?? .open).joined(narrow)
+            }
+        }
+    }
+
+    mutating func expose(_ place: `Object Code`.Place, isSecret: Bool) {
+        var content = memory[place.region] ?? `Object Code`.Content()
+        if isSecret {
+            content.spread(`Object Code`.Value(isSecret: true), from: place.offset)
+        } else {
+            if let rest = content.rest { content.rest?.isSecret = place.offset <= content.from ? false : rest.isSecret }
+            for offset in content.cells.keys where offset >= place.offset { content.cells[offset]?.isSecret = false }
+        }
+        memory[place.region] = content
+    }
+
+    func reach(_ value: `Object Code`.Value) -> (isSecret: Bool, places: [`Object Code`.Place]) {
+        var isSecret = value.isSecret
+        var places: [`Object Code`.Place] = []
+        var seen: [`Object Code`.Region: Int64] = [:]
+        var pending = value.places
+        while let place = pending.popLast() {
+            let from = place.region == .frame ? place.offset : `Object Code`.Place.lowest
+            if let held = seen[place.region], held <= from { continue }
+            seen[place.region] = from
+            places.append(`Object Code`.Place(region: place.region, offset: from, isExact: false))
+            guard let content = memory[place.region] else { continue }
+            let held = content.cells.filter { $0.key >= from & ~7 }.map(\.value) + (content.rest.map { [$0] } ?? [])
+            isSecret = isSecret || held.contains(where: \.isSecret)
+            pending += held.flatMap(\.places)
+        }
+        return (isSecret, places)
+    }
+}
+
+extension `Object Code`.State {
+    var regionsReachingSecret: Set<`Object Code`.Region> {
+        var users: [`Object Code`.Region: [`Object Code`.Region]] = [:]
+        var pending: [`Object Code`.Region] = []
+        for (region, content) in memory {
+            if content.isSecret { pending.append(region) }
+            for value in content.cells.values { for place in value.places { users[place.region, default: []].append(region) } }
+            for place in content.rest?.places ?? [] { users[place.region, default: []].append(region) }
+        }
+        var found = Set(pending)
+        while let region = pending.popLast() {
+            for user in users[region] ?? [] where found.insert(user).inserted { pending.append(user) }
+        }
+        return found
+    }
+
+    func trimmed(to results: [`Object Code`.Location]) -> Self {
+        var state = Self()
+        for location in results { state[location] = self[location] }
+        var pending = results.flatMap { self[$0].places.map(\.region) }
+        for region in memory.keys {
+            switch region.kind {
+            case .entry, .loaded, .section, .symbol: pending.append(region)
+            case .frame, .allocation: break
+            }
+        }
+        var seen: Set<`Object Code`.Region> = [.frame]
+        while let region = pending.popLast() {
+            guard seen.insert(region).inserted, var content = memory[region] else { continue }
+            content.cells = content.cells.filter { !$0.value.isPlain || !region.isAllocation }
+            state.memory[region] = content
+            pending += content.cells.values.flatMap { $0.places.map(\.region) } + (content.rest?.places.map(\.region) ?? [])
+        }
+        return state
+    }
+}
+
+extension `Object Code`.State {
+    func settled(after previous: Self?) -> Self {
+        func unbounded(_ value: `Object Code`.Value) -> `Object Code`.Value {
+            var value = value
+            value.constant = nil
+            value.limit = nil
+            return value
+        }
+        var state = previous ?? self
+        _ = state.join(self)
+        state.registers = state.registers.map(unbounded)
+        for (region, content) in state.memory {
+            var content = content
+            content.cells = content.cells.mapValues(unbounded)
+            content.rest = content.rest.map(unbounded)
+            state.memory[region] = content
+        }
+        return state
+    }
+}

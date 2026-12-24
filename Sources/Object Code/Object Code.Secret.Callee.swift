@@ -1,0 +1,73 @@
+extension `Object Code`.Secret {
+    internal enum Callee: Hashable {
+        case stops
+        case harmless
+        case argument(Int)
+        case allocation
+        case reallocation
+        case copy(into: Int, from: Int, count: Int)
+        case comparison
+        case unknown
+    }
+}
+
+extension `Object Code`.Secret.Callee {
+    init(_ symbol: String) {
+        let name = symbol.hasPrefix("_") ? String(symbol.dropFirst()) : symbol
+        let isMetadata = name.hasPrefix("$s") && name.hasSuffix("Ma")
+        self =
+            Self.table[symbol] ?? Self.table[name]
+            ?? (isMetadata || Self.prefixes.contains { name.hasPrefix($0) } ? .harmless : .unknown)
+    }
+
+    func reads(isARM: Bool) -> [`Object Code`.Location]? {
+        let arguments = `Object Code`.Call.Convention.arguments(isARM: isARM)
+        switch self {
+        case .stops, .harmless, .allocation: return []
+        case .argument(let index): return [arguments[index]]
+        case .reallocation: return Array(arguments[..<2])
+        case .copy, .comparison: return Array(arguments[..<3])
+        case .unknown: return nil
+        }
+    }
+
+    private static let prefixes = [
+        "swift_release", "swift_bridgeObjectRelease", "swift_isUniquelyReferenced", "swift_beginAccess", "swift_endAccess",
+        "swift_dealloc", "swift_slowDealloc", "swift_setDeallocating", "swift_arrayDestroy", "swift_retain_x",
+        "swift_bridgeObjectRetain_x", "objc_release", "objc_retain_x", "swift_getObjectType", "swift_once",
+        "swift_stdlib_malloc_size", "malloc_size", "malloc_usable_size", "swift_getTypeByMangledName", "swift_getWitnessTable",
+        "swift_getGenericMetadata", "__swift_instantiate", "_swift_instantiate", "swift_unknownObjectRelease", "swift_errorRelease", "swift_willThrow", "swift_stackDealloc",
+    ]
+
+    private static let table: [String: Self] = {
+        var table: [String: Self] = [:]
+        for name in [
+            "swift_retain", "swift_retain_n", "swift_bridgeObjectRetain", "swift_bridgeObjectRetain_n", "swift_unknownObjectRetain",
+            "swift_errorRetain", "objc_retain", "swift_retain_preservemost", "memset", "bzero", "__bzero", "__memset_chk",
+        ] { table[name] = .argument(0) }
+        for name in ["swift_initStackObject", "swift_initStaticObject"] { table[name] = .argument(1) }
+        for name in [
+            "swift_allocObject", "swift_slowAlloc", "swift_slowAllocTyped", "malloc", "calloc", "swift_allocBox", "swift_allocError",
+            "$sSa28_allocateBufferUninitialized15minimumCapacitys016_ContiguousArrayB0VyxGSi_tFZ",
+            "$ss27_allocateUninitializedArrayySayxG_BptBwlF",
+        ] { table[name] = .allocation }
+        table["realloc"] = .reallocation
+        for name in ["memcpy", "memmove", "__memcpy_chk", "__memmove_chk", "_memcpy_chk", "_memmove_chk"] {
+            table[name] = .copy(into: 0, from: 1, count: 2)
+        }
+        for name in [
+            "swift_arrayInitWithCopy", "swift_arrayInitWithTakeNoAlias", "swift_arrayInitWithTakeFrontToBack",
+            "swift_arrayInitWithTakeBackToFront", "swift_arrayAssignWithCopyNoAlias",
+        ] { table[name] = .copy(into: 0, from: 1, count: 2) }
+        for name in ["memcmp", "bcmp", "strcmp", "strncmp", "strlen"] { table[name] = .comparison }
+        for name in [
+            "abort", "exit", "__stack_chk_fail", "swift_unexpectedError", "swift_abortRetainUnowned",
+            "$ss17_assertionFailure__4file4line5flagss5NeverOs12StaticStringV_SSAHSus6UInt32VtF",
+            "$ss18_fatalErrorMessage__4file4line5flagss5NeverOs12StaticStringV_A2HSus6UInt32VtF",
+        ] { table[name] = .stops }
+        for name in ["free", "swift_stdlib_random", "swift_task_isCurrentExecutor", "clock_gettime", "getrandom", "getentropy", "arc4random_buf"] {
+            table[name] = .harmless
+        }
+        return table
+    }()
+}
