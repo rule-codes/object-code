@@ -121,6 +121,31 @@ extension `Object Code.Graph ELF Tests`.Test.Unit {
 }
 
 extension `Object Code.Graph ELF Tests`.Test.Unit {
+    @Test(
+        arguments: [
+            (62, [0xEB, 0x01, 0x90, 0xE9, 4, 0, 0, 0, 0xEB, 2, 0x90, 0x90, 0xC3]),
+            (183, [1, 0, 0, 0x14, 2, 0, 0, 0x14, 0x1F, 0x20, 0x03, 0xD5, 0xC0, 0x03, 0x5F, 0xD6]),
+        ] as [(UInt64, [UInt8])]
+    )
+    func `a jump into another function of the section is a call, and one within the function is not`(machine: UInt64, code: [UInt8]) throws {
+        let last: UInt64 = machine == 62 ? 1 : 4
+        let start = UInt64(code.count) - last
+        let bytes = `Object Code.Graph ELF Tests`.object(
+            machine: machine,
+            sections: [.init(name: ".text", flags: 6, bytes: code)],
+            symbols: [
+                .init(name: "f", info: 0x12, section: 1, size: start),
+                .init(name: "g", info: 0x02, section: 1, value: start, size: last),
+            ]
+        )
+        let graph = try `Object Code`.Graph(reading: [(label: "f.o", bytes: bytes)])
+        #expect(graph.functions.map(\.name) == ["f", "g"])
+        let targets = try #require(graph.functions.first).calls.map(\.target)
+        #expect(targets == Array(repeating: .function(1), count: machine == 62 ? 2 : 1))
+    }
+}
+
+extension `Object Code.Graph ELF Tests`.Test.Unit {
     @Test
     func `an x86-64 call finds its function by displacement, by symbol and by section`() throws {
         let bytes = `Object Code.Graph ELF Tests`.object(

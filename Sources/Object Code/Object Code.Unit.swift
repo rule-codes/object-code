@@ -262,11 +262,16 @@ extension `Object Code`.Unit {
                 call = field
                 if let relocation = relocations[field] {
                     if let target = Self.target(of: relocation, in: file, bases: bases) { sites.append((function, address, target)) }
-                } else if instruction.opcode == 0xE8 {
+                } else {
                     let displacement = code[(offset + length - 4)..<(offset + length)].reversed().reduce(UInt32(0)) { $0 << 8 | UInt32($1) }
-                    let next = address &+ UInt64(length)
-                    sites.append((function, address, .address(next &+ UInt64(bitPattern: Int64(Int32(bitPattern: displacement))))))
+                    let destination = address &+ UInt64(length) &+ UInt64(bitPattern: Int64(Int32(bitPattern: displacement)))
+                    if instruction.opcode == 0xE8 || Self.leaves(function, to: destination, in: functions) {
+                        sites.append((function, address, .address(destination)))
+                    }
                 }
+            } else if instruction.map == .primary, instruction.opcode == 0xEB {
+                let destination = address &+ UInt64(length) &+ UInt64(bitPattern: Int64(Int8(bitPattern: code[offset + length - 1])))
+                if Self.leaves(function, to: destination, in: functions) { sites.append((function, address, .address(destination))) }
             } else if instruction.map == .primary, instruction.opcode == 0xFF, let register = instruction.register, (2...5).contains(register) {
                 sites.append((function, address, .indirect))
             }
@@ -277,6 +282,14 @@ extension `Object Code`.Unit {
                 references.append((function, address, symbol))
             }
         }
+    }
+
+    private static func leaves(
+        _ function: Int,
+        to destination: UInt64,
+        in functions: [(name: String, isExternal: Bool, start: UInt64, end: UInt64)]
+    ) -> Bool {
+        Self.function(in: functions, at: destination).map { $0 != function } ?? false
     }
 
     private static func target(
@@ -342,9 +355,10 @@ extension `Object Code`.Unit {
 
                 default: break
                 }
-            } else if isCall {
+            } else if isCall || instruction & 0xFC00_0000 == 0x1400_0000 {
                 let immediate = Int64(Int32(bitPattern: instruction << 6) >> 6) * 4
-                sites.append((function, address, .address(address &+ UInt64(bitPattern: immediate))))
+                let destination = address &+ UInt64(bitPattern: immediate)
+                if isCall || Self.leaves(function, to: destination, in: functions) { sites.append((function, address, .address(destination))) }
             }
             if Self.isIndirect(instruction) { sites.append((function, address, .indirect)) }
         }
