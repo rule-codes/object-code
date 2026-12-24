@@ -36,7 +36,10 @@ let package = Package(
         ),
         .testTarget(
             name: "Object Code Tests",
-            dependencies: [.target(name: "Object Code")]
+            dependencies: [
+                .target(name: "Object Code"),
+                .product(name: "DWARF", package: "dwarf"),
+            ]
         ),
     ],
     swiftLanguageModes: [.v6]

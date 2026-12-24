@@ -40,13 +40,7 @@ extension `Object Code`.Lines {
     }
 
     private static func line(of row: DWARF.Line.Row, in program: DWARF.Line.Program) -> `Object Code`.Line? {
-        guard row.line != 0, row.file < UInt64(program.files.count) else { return nil }
-        let file = program.files[Int(row.file)]
-        var path = file.name
-        if !path.hasPrefix("/"), file.directory < UInt64(program.directories.count) {
-            let directory = program.directories[Int(file.directory)]
-            if !directory.isEmpty { path = directory + "/" + path }
-        }
+        guard row.line != 0, let path = program.path(of: row) else { return nil }
         return `Object Code`.Line(file: path, line: row.line, column: row.column)
     }
 }
