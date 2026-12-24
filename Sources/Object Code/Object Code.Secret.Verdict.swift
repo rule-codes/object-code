@@ -1,24 +1,13 @@
+import Product_Macro
+
 extension `Object Code`.Secret {
+    @Memberwise
     @frozen public struct Verdict: Sendable, Hashable {
         public let function: String
         public let object: String
         public let marks: [`Object Code`.Line?]
         public let findings: [Finding]
         public let escapes: Bool
-
-        public init(
-            function: String,
-            object: String,
-            marks: [`Object Code`.Line?],
-            findings: [Finding],
-            escapes: Bool
-        ) {
-            self.function = function
-            self.object = object
-            self.marks = marks
-            self.findings = findings
-            self.escapes = escapes
-        }
     }
 }
 

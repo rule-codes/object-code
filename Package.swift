@@ -20,6 +20,7 @@ let package = Package(
         .package(url: "https://github.com/rule-codes/intel-sdm", branch: "main"),
         .package(url: "https://github.com/rule-codes/tis-elf", branch: "main"),
         .package(url: "https://github.com/rule-codes/standard-library-extensions", branch: "main"),
+        .package(url: "https://github.com/rule-codes/product", branch: "main", traits: ["Macro"]),
     ],
     targets: [
         .target(
@@ -30,6 +31,7 @@ let package = Package(
                 .product(name: "DWARF", package: "dwarf"),
                 .product(name: "Intel SDM", package: "intel-sdm"),
                 .product(name: "TIS ELF", package: "tis-elf"),
+                .product(name: "Product Macro", package: "product"),
             ]
         ),
         .testTarget(
