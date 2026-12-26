@@ -1,5 +1,5 @@
 extension `Object Code` {
-    @frozen public enum Hop {}
+    public enum Hop {}
 }
 
 extension `Object Code`.Hop {

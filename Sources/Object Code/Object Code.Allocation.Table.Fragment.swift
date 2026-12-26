@@ -1,5 +1,5 @@
 extension `Object Code`.Allocation.Table {
-    @frozen public enum Fragment {}
+    public enum Fragment {}
 }
 
 extension `Object Code`.Allocation.Table.Fragment {

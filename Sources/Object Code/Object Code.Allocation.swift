@@ -1,5 +1,5 @@
 extension `Object Code` {
-    @frozen public enum Allocation {}
+    public enum Allocation {}
 }
 
 extension `Object Code`.Allocation {

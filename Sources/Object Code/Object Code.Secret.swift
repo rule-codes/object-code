@@ -1,5 +1,5 @@
 extension `Object Code` {
-    @frozen public enum Secret {}
+    public enum Secret {}
 }
 
 extension `Object Code`.Secret {

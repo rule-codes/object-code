@@ -1,1 +1,1 @@
-@frozen public enum `Object Code` {}
+public enum `Object Code` {}
