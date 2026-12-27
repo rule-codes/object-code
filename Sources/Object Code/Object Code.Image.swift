@@ -1,4 +1,5 @@
 internal import Apple_Mach_O
+internal import Standard_Library_Extensions
 internal import TIS_ELF
 
 extension `Object Code` {
@@ -14,26 +15,18 @@ extension `Object Code` {
 
 extension `Object Code`.Image {
     init(object: String, bytes: [UInt8]) throws(`Object Code`.Error) {
-        let unit = try `Object Code`.Unit(object: object, bytes: bytes)
-        if bytes.starts(with: [0x7F, 0x45, 0x4C, 0x46]) {
-            let file: TIS.ELF.File
-            do { file = try TIS.ELF.File(bytes) } catch { throw .elf(path: object, error) }
-            self.init(unit: unit, elf: file)
-        } else {
-            let file: Apple.MachO.File
-            do { file = try Apple.MachO.File(bytes) } catch { throw .machO(path: object, error) }
-            self.init(unit: unit, machO: file)
+        let file = try `Object Code`.File(object: object, bytes: bytes)
+        let unit = try `Object Code`.Unit(object: object, file: file)
+        switch file {
+        case .elf(let file): self.init(unit: unit, elf: file)
+        case .machO(let file): self.init(unit: unit, machO: file)
         }
     }
 
     func section(at address: UInt64) -> Int? {
-        var low = 0
-        var high = sections.count
-        while low < high {
-            let middle = (low + high) / 2
-            if sections[middle].start <= address { low = middle + 1 } else { high = middle }
-        }
-        return low > 0 && address < sections[low - 1].end ? low - 1 : nil
+        let index = sections.index(partitioning: { $0.start > address }) &- 1
+        guard let section = sections.element(at: index), address < section.end else { return nil }
+        return index
     }
 
     private static func marks(_ bytes: [UInt8], at address: (Int) -> UInt64?) -> [UInt64: [`Object Code`.Secret.Mark]] {
@@ -50,8 +43,7 @@ extension `Object Code`.Image {
     private init(unit: `Object Code`.Unit, elf file: TIS.ELF.File) {
         let bases = `Object Code`.Unit.bases(of: file)
         func target(_ relocation: TIS.ELF.Relocation) -> `Object Code`.Target? {
-            guard Int(relocation.symbol) < file.symbols.count else { return nil }
-            let symbol = file.symbols[Int(relocation.symbol)]
+            guard let symbol = `Object Code`.Unit.symbol(relocation.symbol, in: file.symbols) else { return nil }
             guard symbol.isDefined else { return .symbol(symbol.name, relocation.addend) }
             return bases[Int(symbol.section)].map { .address($0 &+ symbol.value &+ UInt64(bitPattern: relocation.addend)) }
         }
@@ -61,13 +53,13 @@ extension `Object Code`.Image {
         var marks: [UInt64: [`Object Code`.Secret.Mark]] = [:]
         for (index, section) in file.sections.enumerated() {
             if section.name == ".rule.secret" {
-                let targets = Dictionary(section.relocations.map { (Int($0.offset), target($0)) }, uniquingKeysWith: { $1 })
+                let targets = Dictionary(section.relocations.map { ($0.offset, target($0)) }, uniquingKeysWith: { $1 })
                 let read = Self.marks(Array(file.contents(of: section))) { field in
-                    if case .address(let address)?? = targets[field] { address } else { nil }
+                    if case .address(let address)?? = targets[UInt64(truncatingIfNeeded: field)] { address } else { nil }
                 }
                 marks.merge(read) { $0 + $1 }
             }
-            guard section.isAllocated, let base = bases[index] else { continue }
+            guard let base = bases[index] else { continue }
             sections.append(
                 Section(start: base, end: base &+ section.size, bytes: Array(file.contents(of: section)), isCode: section.isExecutable)
             )
@@ -95,14 +87,10 @@ extension `Object Code`.Image {
 
 extension `Object Code`.Image {
     private init(unit: `Object Code`.Unit, machO file: Apple.MachO.File) {
-        func word(_ bytes: [UInt8], at offset: Int) -> UInt64 {
-            guard offset >= 0, offset + 8 <= bytes.count else { return 0 }
-            return bytes[offset..<(offset + 8)].reversed().reduce(0) { $0 << 8 | UInt64($1) }
-        }
+        func word(_ bytes: [UInt8], at offset: Int) -> UInt64 { bytes.integer(littleEndian: UInt64.self, at: offset) ?? 0 }
         func target(_ relocation: Apple.MachO.Relocation, addend: Int64) -> `Object Code`.Target? {
             guard relocation.isExternal else { return .address(UInt64(bitPattern: addend)) }
-            guard Int(relocation.symbol) < file.symbols.count else { return nil }
-            let symbol = file.symbols[Int(relocation.symbol)]
+            guard let symbol = `Object Code`.Unit.symbol(relocation.symbol, in: file.symbols) else { return nil }
             return symbol.isDefined
                 ? .address(symbol.value &+ UInt64(bitPattern: addend))
                 : .symbol(symbol.name, addend)

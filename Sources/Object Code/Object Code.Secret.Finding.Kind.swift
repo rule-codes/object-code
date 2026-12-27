@@ -8,3 +8,9 @@ extension `Object Code`.Secret.Finding {
         case release
     }
 }
+
+extension `Object Code`.Secret.Finding.Kind {
+    internal var isLeak: Bool { self == .branch || self == .address || self == .time }
+
+    internal var isUnknown: Bool { if case .unknown = self { true } else { false } }
+}

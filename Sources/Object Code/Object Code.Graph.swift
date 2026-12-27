@@ -1,5 +1,3 @@
-internal import Apple_Mach_O
-
 extension `Object Code` {
     @frozen public struct Graph: Sendable, Hashable {
         public let functions: [Function]
@@ -15,25 +13,21 @@ extension `Object Code`.Graph {
         var units: [`Object Code`.Unit] = []
         units.reserveCapacity(objects.count)
         for object in objects {
-            units.append(try `Object Code`.Unit(object: object.label, bytes: object.bytes))
+            let file = try `Object Code`.File(object: object.label, bytes: object.bytes)
+            units.append(try `Object Code`.Unit(object: object.label, file: file))
         }
-        var bases: [Int] = []
+        let every = units.lazy.flatMap(\.functions)
         var exported: [String: Int] = [:]
-        var total = 0
-        for unit in units {
-            bases.append(total)
-            for (offset, function) in unit.functions.enumerated() where function.isExternal && exported[function.name] == nil {
-                exported[function.name] = total + offset
-            }
-            total += unit.functions.count
+        for (index, function) in every.enumerated() where function.isExternal && exported[function.name] == nil {
+            exported[function.name] = index
         }
         var functions: [`Object Code`.Function] = []
-        functions.reserveCapacity(total)
-        for (position, unit) in units.enumerated() {
-            let base = bases[position]
+        functions.reserveCapacity(every.count)
+        for unit in units {
+            let base = functions.count
             var local: [String: Int] = [:]
             for (offset, function) in unit.functions.enumerated() where local[function.name] == nil {
-                local[function.name] = base + offset
+                local[function.name] = offset
             }
             let calls = Dictionary(grouping: unit.sites, by: \.function)
             let references = Dictionary(grouping: unit.references, by: \.function)
@@ -72,18 +66,18 @@ extension `Object Code`.Graph {
         local: [String: Int],
         exported: [String: Int]
     ) -> `Object Code`.Call.Target {
+        func function(_ offset: Int) -> `Object Code`.Call.Target { .function(base + offset) }
         switch site {
         case .indirect:
             return .indirect
 
         case .address(let address):
-            return unit.function(at: address).map { .function(base + $0) } ?? .indirect
+            return unit.function(at: address).map(function) ?? .indirect
 
         case .symbol(let name, let isLocal):
-            if isLocal, let function = local[name] { return .function(function) }
-            if let function = exported[name] { return .function(function) }
-            if let function = local[name] { return .function(function) }
-            return .external(name)
+            if isLocal, let offset = local[name] { return function(offset) }
+            if let index = exported[name] { return .function(index) }
+            return local[name].map(function) ?? .external(name)
         }
     }
 }

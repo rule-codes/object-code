@@ -1,4 +1,5 @@
 internal import DWARF
+import Standard_Library_Extensions
 
 extension `Object Code` {
     internal struct Lines {
@@ -27,16 +28,9 @@ extension `Object Code`.Lines {
 
     func line(at address: UInt64, from start: UInt64) -> `Object Code`.Line? {
         guard let sequence = sequences.first(where: { $0.start <= address && address < $0.end }) else { return nil }
-        var low = 0
-        var high = sequence.rows.count
-        while low < high {
-            let middle = (low + high) / 2
-            if sequence.rows[middle].address <= address { low = middle + 1 } else { high = middle }
-        }
-        guard low > 0 else { return nil }
-        let holding = sequence.rows[low - 1]
-        if let line = holding.line { return line }
-        return sequence.rows[..<(low - 1)].reversed().prefix { $0.address >= start }.lazy.compactMap(\.line).first
+        let before = sequence.rows.prefix(max(0, sequence.rows.index(partitioning: { $0.address > address })))
+        if let line = before.last?.line { return line }
+        return before.dropLast().reversed().prefix { $0.address >= start }.lazy.compactMap(\.line).first
     }
 
     private static func line(of row: DWARF.Line.Row, in program: DWARF.Line.Program) -> `Object Code`.Line? {

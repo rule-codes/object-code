@@ -26,6 +26,7 @@ extension `Object Code.Hidden Tests`.Test.Unit {
         ("_$sSa6appendyyxnF", .clean),
         ("_$sSF8infinityxvgZTj", .unknown),
         ("_swift_getAtKeyPath", .unknown),
+        ("_$s6Darwin5fcntlys5Int32VAD_ADtF", .unknown),
     ])
     func `a symbol outside the graph is classified by its name`(symbol: String, expected: `Object Code`.Hidden.Callee) {
         #expect(`Object Code`.Hidden.callee(symbol) == expected)
@@ -70,5 +71,31 @@ extension `Object Code.Hidden Tests`.Test.Unit {
                 .hidden([.global], calls: [], references: [storage]),
             ]
         )
+    }
+
+    @Test
+    func `the unknown spreads through every caller, and a source outranks it`() {
+        typealias Tests = `Object Code.Allocation Tests`
+        let graph = Tests.graph([
+            [.external("_swift_getAtKeyPath")], [.function(0)], [.function(1)], [.external("_getenv"), .indirect], [.function(3), .function(2)],
+            [.function(4)],
+        ])
+        #expect(
+            `Object Code`.Hidden.verdicts(of: graph) == [
+                .unknown, .unknown, .unknown, .hidden([.environment], calls: [Tests.call(.external("_getenv"))], references: []),
+                .hidden([.environment], calls: [Tests.call(.function(3))], references: []),
+                .hidden([.environment], calls: [Tests.call(.function(4))], references: []),
+            ]
+        )
+    }
+
+    @Test(arguments: [
+        ("_swift_task_localValueGet", `Object Code`.Hidden.Source.taskLocal), ("_swift_once", .global), ("_clock_gettime", .clock),
+        ("_getentropy", .random), ("_getenv", .environment), ("_open", .files), ("_connect", .network), ("_posix_spawn", .processes),
+    ])
+    func `a verdict names the source that the call reads`(symbol: String, source: `Object Code`.Hidden.Source) {
+        typealias Tests = `Object Code.Allocation Tests`
+        let verdicts = `Object Code`.Hidden.verdicts(of: Tests.graph([[.external(symbol)]]))
+        #expect(verdicts == [.hidden([source], calls: [Tests.call(.external(symbol))], references: [])])
     }
 }

@@ -49,4 +49,18 @@ extension `Object Code.Hop Tests`.Test.Unit {
             ]
         )
     }
+
+    @Test
+    func `a spawn and the unknown spread through every caller`() {
+        typealias Tests = `Object Code.Allocation Tests`
+        let graph = Tests.graph([
+            [.external("_swift_task_create")], [.function(0), .indirect], [.function(1)], [.external("_swift_once")], [.function(3)], [.function(4)],
+        ])
+        #expect(
+            `Object Code`.Hop.verdicts(of: graph) == [
+                .spawns([Tests.call(.external("_swift_task_create"))]), .spawns([Tests.call(.function(0))]), .spawns([Tests.call(.function(1))]),
+                .unknown, .unknown, .unknown,
+            ]
+        )
+    }
 }

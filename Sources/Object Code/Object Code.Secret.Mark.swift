@@ -9,11 +9,11 @@ extension `Object Code`.Secret {
 extension `Object Code`.Secret.Mark {
     static func read(_ bytes: [UInt8]) -> [(field: Int, mark: Self)] {
         var marks: [(field: Int, mark: Self)] = []
-        var at = 0
-        while at + 8 < bytes.count {
-            let text = bytes[(at + 8)...].prefix { $0 != 0 }
-            if let mark = Self(String(decoding: text, as: UTF8.self)) { marks.append((at, mark)) }
-            at += 9 + text.count
+        var rest = bytes[...]
+        while rest.count > 8 {
+            let text = rest.dropFirst(8).prefix { $0 != 0 }
+            if let mark = Self(String(decoding: text, as: UTF8.self)) { marks.append((rest.startIndex, mark)) }
+            rest = rest.dropFirst(8).dropFirst(text.count).dropFirst()
         }
         return marks
     }
@@ -32,7 +32,8 @@ extension `Object Code`.Secret.Mark {
 
     private static func register(_ name: Substring) -> Int? {
         if name.hasPrefix("%") { return names.firstIndex(of: String(name.dropFirst())) }
-        return name.hasPrefix("x") ? Int(name.dropFirst()) : nil
+        guard name.hasPrefix("x"), let register = Int(name.dropFirst()), (0...30).contains(register) else { return nil }
+        return register
     }
 
     private static let names = [

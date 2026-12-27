@@ -1,0 +1,58 @@
+[
+  {
+    "place": "Sources/Object Code/Object Code.Graph.Marking.swift init index",
+    "digest": "40c1734474738f30-859726be2a206d90",
+    "claim": "safe",
+    "reason": "`caller` comes from `functions.indices.map` around this closure, so it is a position of `functions`, a constant that nothing changes.",
+    "writer": 9650
+  },
+  {
+    "place": "Sources/Object Code/Object Code.Graph.Marking.swift spread index",
+    "digest": "020100f5de746e10-e3cc8ccbe1453985",
+    "claim": "safe",
+    "reason": "`function` is a position of `marks`: it comes from `marks.enumerated()` or, through `pending`, from an entry of `callers`, which `init` appended as `caller` from `functions.indices`. `init`, the only caller, makes `callers` with `functions.count` lists and `marks` by a map over `functions.indices`, so both have the same positions.",
+    "writer": 9650
+  },
+  {
+    "place": "Sources/Object Code/Object Code.Graph.Marking.swift spread index",
+    "digest": "e53cfb0436d20cb6-e3cc8ccbe1453985",
+    "claim": "safe",
+    "reason": "`function` comes from `pending`, which this function fills only with positions of `marks.enumerated()` and with entries of `callers`. Every entry of `callers` was appended in `init` as `caller` from `functions.indices`, and `init` makes `marks` by a map over the same positions, so `marks` has that position; nothing removes a mark.",
+    "writer": 9650
+  },
+  {
+    "place": "Sources/Object Code/Object Code.Graph.Marking.swift spread index",
+    "digest": "bbcea14c0709182d-e3cc8ccbe1453985",
+    "claim": "safe",
+    "reason": "`function` is a position of `marks`: it comes from `marks.enumerated()` or, through `pending`, from an entry of `callers`, which `init` appended as `caller` from `functions.indices`. `init`, the only caller, makes `callers` with `functions.count` lists and `marks` by a map over `functions.indices`, so both have the same positions.",
+    "writer": 9650
+  },
+  {
+    "place": "Sources/Object Code/Object Code.Graph.Marking.swift spread index",
+    "digest": "6499b4752ea94c85-e3cc8ccbe1453985",
+    "claim": "safe",
+    "reason": "`caller` is an entry of a list of `callers`. `init`, the only caller of this function, appends there only `caller` from `functions.indices`, and it makes `marks` by a map over the same positions, so `marks` has that position.",
+    "writer": 9650
+  },
+  {
+    "place": "Sources/Object Code/Object Code.Graph.swift resolve arithmetic",
+    "digest": "27782a3917d2a1ff-0b3cc9e86714340f",
+    "claim": "safe",
+    "reason": "`base` is `functions.count` in `init(reading:)` before the functions of `unit` are appended, and `offset` is a position in `unit.functions`: from `unit.functions.enumerated()` or from `unit.function(at:)`, which returns a position of that array or nil. `init(reading:)` then appends every function of `unit`, so the sum is a position in one array in memory.",
+    "writer": 9650
+  },
+  {
+    "place": "Sources/Object Code/Object Code.Unit.swift relocated precondition",
+    "digest": "ebea5151bb7491ad-ad7b54f2bcdc2809",
+    "claim": "safe",
+    "reason": "`offset` is declared here as a UInt64, which is never below 0, so `Int(clamping: offset)` is from 0 to Int.max.",
+    "writer": 9650
+  },
+  {
+    "place": "Sources/Object Code/Object Code.Unit.swift relocated index",
+    "digest": "dd3fc4ed88a4faae-ad7b54f2bcdc2809",
+    "claim": "safe",
+    "reason": "`index` comes from `field`, which is `bytes.indices.dropFirst(…).prefix(width)`, a part of the positions of `bytes` itself; the loop writes single bytes and never changes the length of `bytes`.",
+    "writer": 9650
+  }
+]

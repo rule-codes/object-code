@@ -51,7 +51,7 @@ extension `Object Code.Graph ELF Tests` {
         }
         for (index, section) in sections.enumerated() where !section.relocations.isEmpty {
             let entries = section.relocations.flatMap { relocation in
-                le(UInt64(relocation.offset), 8) + le(relocation.symbol << 32 | relocation.type, 8) + le(UInt64(bitPattern: relocation.addend), 8)
+                le(UInt64(bitPattern: Int64(relocation.offset)), 8) + le(relocation.symbol << 32 | relocation.type, 8) + le(UInt64(bitPattern: relocation.addend), 8)
             }
             add(".rela" + section.name, type: 4, bytes: entries, link: symtab, info: UInt64(index + 1), entry: 24)
         }

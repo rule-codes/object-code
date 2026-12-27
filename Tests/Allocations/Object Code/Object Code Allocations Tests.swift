@@ -14,22 +14,22 @@
         static let graph = `Object Code`.Graph(functions: [function])
 
         @Test
-        func `Object Code.Allocation.verdicts(of:) keeps callers, pending work and verdicts`() {
+        func `Object Code.Allocation.verdicts(of:) keeps callers, marks and verdicts`() {
             Self.record("Object Code.Allocation.verdicts(of:)", expected: 3) {
                 Benchmark.consume(`Object Code`.Allocation.verdicts(of: Self.graph))
             }
         }
 
         @Test
-        func `Object Code.Hidden.verdicts(of:) keeps callers, sources, pending work and verdicts`() {
-            Self.record("Object Code.Hidden.verdicts(of:)", expected: 4) {
+        func `Object Code.Hidden.verdicts(of:) keeps callers, marks and verdicts`() {
+            Self.record("Object Code.Hidden.verdicts(of:)", expected: 3) {
                 Benchmark.consume(`Object Code`.Hidden.verdicts(of: Self.graph))
             }
         }
 
         @Test
-        func `Object Code.Hop.verdicts(of:) keeps callers, marks, pending work and verdicts`() {
-            Self.record("Object Code.Hop.verdicts(of:)", expected: 4) {
+        func `Object Code.Hop.verdicts(of:) keeps callers, marks and verdicts`() {
+            Self.record("Object Code.Hop.verdicts(of:)", expected: 3) {
                 Benchmark.consume(`Object Code`.Hop.verdicts(of: Self.graph))
             }
         }

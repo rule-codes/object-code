@@ -13,12 +13,12 @@ extension `Object Code`.Secret {
 
 extension `Object Code`.Secret.Verdict {
     public var leaks: [`Object Code`.Secret.Finding] {
-        findings.filter { [.branch, .address, .time].contains($0.kind) }
+        findings.filter(\.kind.isLeak)
     }
 
     public var unknowns: [`Object Code`.Secret.Finding] {
-        findings.filter { if case .unknown = $0.kind { true } else { false } }
+        findings.filter(\.kind.isUnknown)
     }
 
-    public var isClean: Bool { leaks.isEmpty && unknowns.isEmpty }
+    public var isClean: Bool { !findings.contains { $0.kind.isLeak || $0.kind.isUnknown } }
 }
