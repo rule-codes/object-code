@@ -98,4 +98,52 @@ extension `Object Code.Hidden Tests`.Test.Unit {
         let verdicts = `Object Code`.Hidden.verdicts(of: Tests.graph([[.external(symbol)]]))
         #expect(verdicts == [.hidden([source], calls: [Tests.call(.external(symbol))], references: [])])
     }
+
+    @Test(
+        arguments: [
+            ("$ss9TaskLocalC3getxyF", .taskLocal),
+            ("$ss9TaskLocalC12wrappedValuexvg", .taskLocal),
+            ("$ss21withUnsafeCurrentTask4bodyxxSctSgKXE_tKlF", .taskLocal),
+            ("$ss21withUnsafeCurrentTask4bodyxxSctSgYaKXE_tYaKlF", .taskLocal),
+            ("$ss31withUnsafeCurrentTaskNonsending4bodyxxSctSgYaKYCXE_tYaKlF", .taskLocal),
+            ("$sScTss5NeverORszABRs_rlE4nameSSSgvgZ", .taskLocal),
+            ("$sScTss5NeverORszABRs_rlE15currentPriorityScPvgZ", .taskLocal),
+            ("$sScTss5NeverORszABRs_rlE12basePriorityScPSgvgZ", .taskLocal),
+            ("$sScTss5NeverORszABRs_rlE11isCancelledSbvgZ", .taskLocal),
+            ("$sScTss5NeverORszABRs_rlE17checkCancellationyyKFZ", .taskLocal),
+            ("$ss15ContinuousClockV3nowAB7InstantVvgZ", .clock),
+            ("$ss15ContinuousClockV3nowAB7InstantVvg", .clock),
+            ("$ss15ContinuousClockV7InstantV3nowADvgZ", .clock),
+            ("$ss15ContinuousClockV5sleep5until9toleranceyAB7InstantV_s8DurationVSgtYaKF", .clock),
+            ("$ss15SuspendingClockV3nowAB7InstantVvgZ", .clock),
+            ("$ss15SuspendingClockV3nowAB7InstantVvg", .clock),
+            ("$ss15SuspendingClockV7InstantV3nowADvgZ", .clock),
+            ("$ss15SuspendingClockV5sleep5until9toleranceyAB7InstantV_s8DurationVSgtYaKF", .clock),
+            ("$sScTss5NeverORszABRs_rlE5sleep11nanosecondsys6UInt64V_tYaKFZ", .clock),
+            ("$sScTss5NeverORszABRs_rlE5sleepyys6UInt64VYaFZ", .clock),
+            ("$ss27SystemRandomNumberGeneratorV4nexts6UInt64VyF", .random),
+            ("$ss11CommandLineO9argumentsSaySSGvgZ", .environment),
+            ("$ss11CommandLineO9argumentsSaySSGvsZ", .environment),
+            ("$ss11CommandLineO9argumentsSaySSGvMZ", .environment),
+            ("$ss11CommandLineO4argcs5Int32VvgZ", .environment),
+            ("$ss11CommandLineO10unsafeArgvSpySpys4Int8VGSgGvgZ", .environment),
+            ("$ss8readLine16strippingNewlineSSSgSb_tF", .environment),
+        ] as [(String, `Object Code`.Hidden.Source)]
+    )
+    func `a standard library symbol that reads state is its source, on Linux and on Darwin`(
+        symbol: String,
+        source: `Object Code`.Hidden.Source
+    ) {
+        #expect(`Object Code`.Hidden.callee(symbol) == .source(source))
+        #expect(`Object Code`.Hidden.callee("_" + symbol) == .source(source))
+    }
+
+    @Test(arguments: [
+        "$ss15ContinuousClockV17minimumResolutions8DurationVvg",
+        "$sScTss5NeverORszABRs_rlE5yieldyyYaFZ",
+        "$sScTss5NeverORszABRs_rlE5sleep5until9tolerance5clocky7InstantQyd___8DurationQyd__Sgqd__tYaKs5ClockRd__lFZ",
+    ])
+    func `a standard library symbol that reads only what it is given is clean`(symbol: String) {
+        #expect(`Object Code`.Hidden.callee(symbol) == .clean)
+    }
 }
