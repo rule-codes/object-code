@@ -12,7 +12,7 @@ extension `Object Code`.Call.Convention {
     }
 
     static func vectors(isARM: Bool) -> [`Object Code`.Location] {
-        (0..<8).flatMap { [`Object Code`.Location.low($0), .high($0)] }
+        (0..<8).flatMap { `Object Code`.Location.Lanes(register: $0).all }
     }
 
     static func passed(isARM: Bool) -> [`Object Code`.Location] { arguments(isARM: isARM) + vectors(isARM: isARM) }
@@ -23,7 +23,7 @@ extension `Object Code`.Call.Convention {
 
     static func clobbered(isARM: Bool) -> [`Object Code`.Location] {
         (isARM ? Array(0...18) : [0, 1, 2, 6, 7, 8, 9, 10, 11]).map(`Object Code`.Location.general)
-            + (0..<32).flatMap { [`Object Code`.Location.low($0), .high($0)] }
+            + (0..<32).flatMap { `Object Code`.Location.Lanes(register: $0).all }
             + [.flags, .scratch, .other]
     }
 }

@@ -12,24 +12,24 @@ extension `Object Code`.Decoder.ARM {
     static func instruction(_ word: UInt32, at address: UInt64, relocation: `Object Code`.Image.Relocation?) -> `Object Code`.Instruction {
         var decoder = Self(word: word, address: address, relocation: relocation)
         decoder.decode()
-        return `Object Code`.Instruction(address: address, length: 4, effects: decoder.effects, control: decoder.control)
+        return `Object Code`.Instruction(address: address, next: address &+ 4, effects: decoder.effects, control: decoder.control)
     }
 
-    private func bits(_ low: Int, _ count: Int) -> Int { Int(word >> UInt32(low) & (1 << UInt32(count) - 1)) }
+    private func bits(_ low: UInt32, _ count: UInt32) -> Int { Int(word >> low & (1 << count &- 1)) }
 
-    private func signed(_ low: Int, _ count: Int) -> Int64 {
-        let value = Int64(bits(low, count))
-        return value >= 1 << Int64(count - 1) ? value - 1 << Int64(count) : value
+    private func signed(_ low: UInt32, _ count: UInt32) -> Int64 {
+        Int64(Int32(bitPattern: word << (32 &- low &- count)) >> (32 &- count))
     }
 
-    private func general(_ low: Int) -> `Object Code`.Location {
-        let index = bits(low, 5)
-        return index == 31 ? .zero : .general(index)
-    }
+    private func number(_ low: UInt32) -> Int { Int(word >> low & 31) }
 
-    private func pointer(_ low: Int) -> `Object Code`.Location { .general(bits(low, 5)) }
+    private func register(_ index: Int) -> `Object Code`.Location { index == 31 ? .zero : .general(index) }
 
-    private func lanes(_ low: Int) -> [`Object Code`.Location] { [.low(bits(low, 5)), .high(bits(low, 5))] }
+    private func general(_ low: UInt32) -> `Object Code`.Location { register(number(low)) }
+
+    private func pointer(_ low: UInt32) -> `Object Code`.Location { .general(number(low)) }
+
+    private func lanes(_ low: UInt32) -> `Object Code`.Location.Lanes { `Object Code`.Location.Lanes(register: number(low)) }
 
     private var isWide: Bool { bits(31, 1) == 1 }
 
@@ -64,15 +64,16 @@ extension `Object Code`.Decoder.ARM {
         case 0b010, 0b011:
             let value = Int64(bits(10, 12)) << (bits(22, 1) == 1 ? 12 : 0)
             let isSubtraction = bits(30, 1) == 1
+            let distance = isSubtraction ? 0 &- value : value
             let setsFlags = bits(29, 1) == 1
             if setsFlags { effects.append(.mix(.flags, [pointer(5)])) }
             let into = setsFlags ? general(0) : pointer(0)
             if let target {
                 effects.append(.address(into, `Object Code`.Address(target: target)))
             } else if isWide {
-                effects.append(.offset(into, pointer(5), isSubtraction ? -value : value))
+                effects.append(.offset(into, pointer(5), distance))
             } else {
-                effects.append(.offset(.scratch, pointer(5), isSubtraction ? -value : value))
+                effects.append(.offset(.scratch, pointer(5), distance))
                 effects.append(.narrow(into, .scratch))
             }
             if setsFlags, isSubtraction, into == .zero { effects.append(.compare(pointer(5), value)) }
@@ -118,16 +119,16 @@ extension `Object Code`.Decoder.ARM {
 
     private mutating func branch() {
         switch (bits(29, 3), bits(24, 5)) {
-        case (0b000, _) where bits(26, 3) == 0b101: control = .jump(destination(signed(0, 26) * 4))
-        case (0b100, _) where bits(26, 3) == 0b101: control = .call(destination(signed(0, 26) * 4))
+        case (0b000, _) where bits(26, 3) == 0b101: control = .jump(destination(signed(0, 26) << 2))
+        case (0b100, _) where bits(26, 3) == 0b101: control = .call(destination(signed(0, 26) << 2))
 
         case (0b001, 0b10100), (0b101, 0b10100), (0b001, 0b10101), (0b101, 0b10101):
-            control = .branch(destination(signed(5, 19) * 4), on: [general(0)])
+            control = .branch(destination(signed(5, 19) << 2), on: [general(0)])
 
         case (0b001, 0b10110), (0b101, 0b10110), (0b001, 0b10111), (0b101, 0b10111):
-            control = .branch(destination(signed(5, 14) * 4), on: [general(0)])
+            control = .branch(destination(signed(5, 14) << 2), on: [general(0)])
 
-        case (0b010, 0b10100): control = .branch(destination(signed(5, 19) * 4), on: [.flags], when: `Object Code`.Condition(aarch64: bits(0, 4)))
+        case (0b010, 0b10100): control = .branch(destination(signed(5, 19) << 2), on: [.flags], when: `Object Code`.Condition(aarch64: bits(0, 4)))
 
         case (0b110, 0b10110), (0b110, 0b10111):
             switch bits(21, 2) {
@@ -140,7 +141,8 @@ extension `Object Code`.Decoder.ARM {
             if bits(21, 3) == 1 || bits(21, 3) == 2 { control = .trap }
 
         case (0b110, 0b10101):
-            if bits(20, 2) == 3 { effects.append(.mix(general(0), [])) }
+            if bits(20, 2) == 3 { effects.append(.mix(general(0), [.flags])) }
+            if bits(20, 2) == 1 { effects.append(.mix(.flags, [.flags, general(0)])) }
 
         default: control = .trap
         }
@@ -172,9 +174,10 @@ extension `Object Code`.Decoder.ARM {
             if !isWide {
                 effects.append(.mix(into, [left, general(16)]))
             } else {
-                let isScaled = isExtended ? bits(13, 2) != 3 || bits(10, 3) != 0 : bits(10, 6) != 0
+                let amount = isExtended ? bits(10, 3) : bits(10, 6)
+                let isScaled = amount != 0
                 let isLeft = isExtended || bits(22, 2) == 0
-                let factor = Int64(1) << Int64(isExtended ? bits(10, 3) : bits(10, 6))
+                let factor = Int64(1) << Int64(amount)
                 if isScaled { effects.append(isLeft ? .scale(.scratch, general(16), factor) : .mix(.scratch, [general(16)])) }
                 let right = isScaled ? `Object Code`.Location.scratch : general(16)
                 effects.append(bits(30, 1) == 1 ? .difference(into, left, right) : .sum(into, left, right))
@@ -222,89 +225,93 @@ extension `Object Code`.Decoder.ARM {
             return
         }
         if bits(24, 5) == 0b11111 {
-            effects.append(.mix(into[0], [left[0], right[0], lanes(10)[0]]))
-            effects.append(.mix(into[1], []))
+            effects.append(.mix(into.low, [left.low, right.low, lanes(10).low]))
+            effects.append(.mix(into.high, []))
             return
         }
         if bits(21, 8) == 0b0111_0000, bits(15, 1) == 0, bits(10, 1) == 1 {
             switch (bits(29, 1), bits(11, 4)) {
             case (0, 0b0001):
-                effects.append(.mix(into[0], [general(5)]))
-                effects.append(.mix(into[1], [general(5)]))
+                effects.append(.mix(into.low, [general(5)]))
+                effects.append(.mix(into.high, [general(5)]))
 
             case (0, 0b0011):
-                let lane = into[bits(16, 5) & 0xF == 8 ? bits(20, 1) : 0]
                 if bits(16, 4) == 8 {
-                    effects.append(.move(lane, general(5)))
+                    effects.append(.move(into.lane(isHigh: bits(20, 1) == 1), general(5)))
                 } else {
-                    for lane in into { effects.append(.mix(lane, [lane, general(5)])) }
+                    for lane in into.all { effects.append(.mix(lane, [lane, general(5)])) }
                 }
 
             case (0, 0b0101), (0, 0b0111):
                 if bits(16, 4) == 8 {
-                    effects.append(.move(general(0), left[bits(20, 1)]))
+                    effects.append(.move(general(0), left.lane(isHigh: bits(20, 1) == 1)))
                 } else {
-                    effects.append(.mix(general(0), left))
+                    effects.append(.mix(general(0), left.all))
                 }
 
             case (1, _) where bits(16, 4) == 8:
-                effects.append(.move(into[bits(20, 1)], left[bits(14, 1)]))
+                effects.append(.move(into.lane(isHigh: bits(20, 1) == 1), left.lane(isHigh: bits(14, 1) == 1)))
 
             case (1, _):
-                for lane in into { effects.append(.mix(lane, [lane] + left)) }
+                for lane in into.all { effects.append(.mix(lane, [lane] + left.all)) }
 
             default:
-                for lane in into { effects.append(.mix(lane, left)) }
+                for lane in into.all { effects.append(.mix(lane, left.all)) }
             }
             return
         }
         if bits(19, 10) == 0b01_1110_0000, bits(10, 1) == 1 {
             let keeps = bits(12, 4) & 0b1001 == 0b0001 || bits(12, 4) & 0b1101 == 0b1001
-            for lane in into { effects.append(.mix(lane, keeps ? [lane] : [])) }
+            for lane in into.all { effects.append(.mix(lane, keeps ? [lane] : [])) }
             return
         }
         if bits(24, 5) == 0b01110, bits(21, 1) == 1, bits(10, 6) == 0b000111 {
             if bits(29, 1) == 0, bits(22, 2) == 2, bits(5, 5) == bits(16, 5) {
-                effects.append(.move(into[0], left[0]))
-                effects.append(bits(30, 1) == 1 ? .move(into[1], left[1]) : .constant(into[1], 0))
+                effects.append(.move(into.low, left.low))
+                effects.append(bits(30, 1) == 1 ? .move(into.high, left.high) : .constant(into.high, 0))
                 return
             }
             if bits(29, 1) == 1, bits(22, 2) == 0, bits(5, 5) == bits(16, 5) {
-                for lane in into { effects.append(.constant(lane, 0)) }
+                for lane in into.all { effects.append(.constant(lane, 0)) }
                 return
             }
         }
         let isDivision = bits(24, 5) == 0b01110 && bits(29, 1) == 1 && bits(21, 1) == 1 && bits(10, 6) == 0b111111
-        if isDivision { effects.append(.time(left + right)) }
-        let isLanewise = bits(24, 5) == 0b01110 && bits(21, 1) == 1 && bits(10, 1) == 1 && ![0b10111, 0b10100, 0b10101].contains(bits(11, 5))
+        if isDivision { effects.append(.time(left.all + right.all)) }
+        let pairs = bits(29, 1) == 1 ? [0b10100, 0b10101, 0b11000, 0b11010, 0b11110] : [0b10100, 0b10101, 0b10111]
+        let isLanewise = bits(24, 5) == 0b01110 && bits(21, 1) == 1 && bits(10, 1) == 1 && !pairs.contains(bits(11, 5))
         if isLanewise {
-            for lane in 0..<2 { effects.append(.mix(into[lane], [into[lane], left[lane], right[lane]])) }
+            effects.append(.mix(into.low, [into.low, left.low, right.low]))
+            effects.append(.mix(into.high, [into.high, left.high, right.high]))
         } else {
-            effects.append(.mix(.scratch, into + left + right))
-            for lane in into { effects.append(.mix(lane, [.scratch])) }
+            effects.append(.mix(.scratch, into.all + left.all + right.all))
+            for lane in into.all { effects.append(.mix(lane, [.scratch])) }
         }
     }
 
     private mutating func scalar() {
         let into = lanes(0)
-        let left = lanes(5)[0]
-        let right = lanes(16)[0]
+        let left = lanes(5).low
+        let right = lanes(16).low
         func finish(_ inputs: [`Object Code`.Location]) {
-            effects.append(.mix(into[0], inputs))
-            effects.append(.constant(into[1], 0))
+            effects.append(.mix(into.low, inputs))
+            effects.append(.constant(into.high, 0))
         }
-        guard bits(21, 1) == 1 else { return finish([general(5), left]) }
+        guard bits(21, 1) == 1 else {
+            if bits(19, 2) == 3 { effects.append(.mix(general(0), [left])) } else { finish([general(5)]) }
+            return
+        }
         if bits(10, 6) == 0 {
             switch bits(16, 3) {
             case 0b110 where bits(19, 2) == 0:
                 effects.append(isWide ? .move(general(0), left) : .mix(general(0), [left]))
 
             case 0b111 where bits(19, 2) == 0:
-                effects.append(isWide ? .move(into[0], general(5)) : .mix(into[0], [general(5)]))
-                effects.append(.constant(into[1], 0))
+                effects.append(isWide ? .move(into.low, general(5)) : .mix(into.low, [general(5)]))
+                effects.append(.constant(into.high, 0))
 
-            case 0b110: effects.append(.move(general(0), lanes(5)[1]))
-            case 0b111: effects.append(.move(into[1], general(5)))
+            case 0b110: effects.append(.move(general(0), lanes(5).high))
+            case 0b111: effects.append(.move(into.high, general(5)))
             case 0b010, 0b011: finish([general(5)])
             default: effects.append(.mix(general(0), [left]))
             }
@@ -332,6 +339,10 @@ extension `Object Code`.Decoder.ARM {
 }
 
 extension `Object Code`.Decoder.ARM {
+    private func held(_ low: UInt32, isVector: Bool, width: Int) -> [`Object Code`.Location] {
+        isVector ? (width == 16 ? lanes(low).all : [lanes(low).low]) : [general(low)]
+    }
+
     private mutating func access(
         _ locations: [`Object Code`.Location],
         _ place: `Object Code`.Address,
@@ -348,42 +359,44 @@ extension `Object Code`.Decoder.ARM {
 
         case 0b011 where bits(24, 1) == 0:
             guard bits(30, 2) != 3 || isVector else { return }
-            let place = `Object Code`.Address(target: destination(signed(5, 19) * 4))
+            let place = `Object Code`.Address(target: destination(signed(5, 19) << 2))
             let width = isVector ? 4 << bits(30, 2) : (bits(30, 2) == 1 ? 8 : 4)
-            access(isVector ? lanes(0) : [general(0)], place, width: width, isLoad: true)
-            if isVector, width < 16 { effects.append(.constant(lanes(0)[1], 0)) }
+            access(held(0, isVector: isVector, width: width), place, width: width, isLoad: true)
+            if isVector, width < 16 { effects.append(.constant(lanes(0).high, 0)) }
 
         case 0b111: single(isVector: isVector)
         case 0b001 where isVector: structure()
-        case 0b001, 0b011: exclusive()
-        default: effects.append(.unknown([general(0), general(5), general(16)]))
+        default: exclusive()
         }
     }
 
     private mutating func pair(isVector: Bool) {
-        let size = isVector ? 4 << bits(30, 2) : (bits(30, 2) == 2 ? 8 : 4)
-        let shift = signed(15, 7) * Int64(size)
+        let scale = isVector ? 2 + bits(30, 2) : (bits(30, 2) == 2 ? 3 : 2)
+        let size = 1 << scale
+        let shift = signed(15, 7) << scale
         let mode = bits(23, 2)
         let base = pointer(5)
         if mode == 3 { effects.append(.offset(base, base, shift)) }
         let start: Int64 = mode == 1 || mode == 3 ? 0 : shift
         let isLoad = bits(22, 1) == 1
-        for (position, field) in [0, 10].enumerated() {
-            let place = `Object Code`.Address(base: isLoad ? .scratch : base, displacement: start + Int64(position * size))
-            if isLoad, position == 0 { effects.append(.move(.scratch, base)) }
-            access(isVector ? lanes(field) : [general(field)], place, width: size, isLoad: isLoad)
-            if isVector, isLoad, size < 16 { effects.append(.constant(lanes(field)[1], 0)) }
+        if isLoad { effects.append(.move(.scratch, base)) }
+        for (field, displacement) in [(UInt32(0), start), (10, start &+ 1 << scale)] {
+            let place = `Object Code`.Address(base: isLoad ? .scratch : base, displacement: displacement)
+            access(held(field, isVector: isVector, width: size), place, width: size, isLoad: isLoad)
+            if isVector, isLoad, size < 16 { effects.append(.constant(lanes(field).high, 0)) }
         }
         if mode == 1 { effects.append(.offset(base, base, shift)) }
     }
 
     private mutating func single(isVector: Bool) {
         let isQuad = isVector && bits(30, 2) == 0 && bits(23, 1) == 1
-        let size = isQuad ? 16 : 1 << bits(30, 2)
+        let scale = isQuad ? 4 : bits(30, 2)
+        let size = 1 << scale
         let isLoad = isVector ? bits(22, 1) == 1 : bits(22, 2) != 0
-        if !isVector, bits(30, 2) == 3, bits(22, 2) == 2 { return }
+        let isAtomic = bits(24, 1) == 0 && bits(21, 1) == 1 && bits(10, 2) == 0
+        if !isVector, !isAtomic, bits(30, 2) == 3, bits(22, 2) == 2 { return }
         let base = pointer(5)
-        let locations = isVector ? lanes(0) : [general(0)]
+        let locations = held(0, isVector: isVector, width: size)
         var place = `Object Code`.Address(base: base)
         var after: Int64?
         if bits(24, 1) == 1 {
@@ -394,7 +407,7 @@ extension `Object Code`.Decoder.ARM {
                 }
                 place = `Object Code`.Address(target: relocation.target)
             } else {
-                place.displacement = Int64(bits(10, 12) * size)
+                place.displacement = Int64(bits(10, 12)) << scale
             }
         } else if bits(21, 1) == 0 {
             switch bits(10, 2) {
@@ -405,12 +418,12 @@ extension `Object Code`.Decoder.ARM {
         } else if bits(10, 2) == 0b10 {
             place.index = general(16)
             place.scale = bits(12, 1) == 1 ? Int64(size) : 1
-        } else {
+        } else if bits(12, 4) != 0b1100 {
             exchange(size: size)
             return
         }
-        access(locations, place, width: size, isLoad: isLoad)
-        if isVector, isLoad, size < 16 { effects.append(.constant(lanes(0)[1], 0)) }
+        access(locations, place, width: size, isLoad: isLoad || isAtomic)
+        if isVector, isLoad, size < 16 { effects.append(.constant(lanes(0).high, 0)) }
         if let after { effects.append(.offset(base, base, after)) }
     }
 
@@ -424,56 +437,86 @@ extension `Object Code`.Decoder.ARM {
     }
 
     private mutating func exclusive() {
-        let size = 1 << bits(30, 2)
-        let place = `Object Code`.Address(base: pointer(5))
+        let isOrdered = bits(23, 1) == 1
         if bits(24, 5) == 0b11001 {
             let shifted = `Object Code`.Address(base: pointer(5), displacement: signed(12, 9))
-            access([general(0)], shifted, width: size, isLoad: bits(22, 2) != 0)
-            return
+            access([general(0)], shifted, width: 1 << bits(30, 2), isLoad: bits(22, 2) != 0)
+        } else if bits(21, 1) == 1, isOrdered {
+            compare([(number(16), number(0))], scale: bits(30, 2))
+        } else if bits(21, 1) == 1, bits(31, 1) == 0 {
+            compare([(number(16), number(0)), (number(16) | 1, number(0) | 1)], scale: 2 + bits(30, 1))
+        } else {
+            let isLoad = bits(22, 1) == 1
+            let width = 1 << bits(30, 2)
+            effects.append(.move(.scratch, pointer(5)))
+            access([general(0)], `Object Code`.Address(base: .scratch), width: width, isLoad: isLoad)
+            if bits(21, 1) == 1 { access([general(10)], `Object Code`.Address(base: .scratch, displacement: Int64(width)), width: width, isLoad: isLoad) }
+            if !isLoad, !isOrdered { effects.append(.mix(general(16), [])) }
         }
-        let isCompare = bits(21, 1) == 1 && (bits(23, 1) == 1 || bits(31, 1) == 0)
-        if isCompare {
-            effects.append(.move(.other, general(0)))
-            effects.append(.load([general(16)], place, width: size))
-            effects.append(.store([.other], place, width: size))
-            return
+    }
+
+    private mutating func compare(_ registers: [(expected: Int, given: Int)], scale: Int) {
+        let width = 1 << scale
+        var place = `Object Code`.Address(base: pointer(5))
+        effects += `Object Code`.Decoder.gathered(from: place, width: registers.count << scale)
+        effects.append(.mix(.left, [.scratch] + registers.map { register($0.expected) }))
+        for (expected, given) in registers {
+            effects.append(.load([.right], place, width: width))
+            effects.append(.choose(.other, [.right, register(given)], by: [.left]))
+            effects.append(.store([.other], place, width: width))
+            effects.append(.move(register(expected), .right))
+            place.displacement &+= Int64(width)
         }
-        let isLoad = bits(22, 1) == 1
-        access([general(0)], place, width: size, isLoad: isLoad)
-        if !isLoad, bits(23, 1) == 0 { effects.append(.mix(general(16), [])) }
     }
 
     private mutating func structure() {
         let isLoad = bits(22, 1) == 1
+        let isMultiple = bits(24, 1) == 0
         let base = pointer(5)
-        let count: Int
-        let width: Int
-        if bits(24, 1) == 0 {
-            count = [0b0111: 1, 0b1010: 2, 0b1000: 2, 0b0110: 3, 0b0100: 3][bits(12, 4)] ?? 4
-            width = bits(30, 1) == 1 ? 16 : 8
+        let count: UInt32
+        let scale: Int
+        if isMultiple {
+            switch bits(12, 4) {
+            case 0b0111: count = 1
+            case 0b1000, 0b1010: count = 2
+            case 0b0100, 0b0110: count = 3
+            default: count = 4
+            }
+            scale = bits(30, 1) == 1 ? 4 : 3
         } else {
-            count = 1 + (bits(13, 1) << 1 | bits(21, 1))
-            width = 1 << min(bits(14, 2), 3)
+            count = 1 &+ (word >> 12 & 2 | word >> 21 & 1)
+            switch bits(14, 2) {
+            case 0b10: scale = bits(10, 1) == 1 ? 3 : 2
+            case 0b11: scale = bits(10, 2)
+            default: scale = bits(14, 2)
+            }
         }
-        for position in 0..<count {
-            let index = (bits(0, 5) + position) % 32
-            let place = `Object Code`.Address(base: base, displacement: Int64(position * width))
-            let held: [`Object Code`.Location] = [.low(index), .high(index)]
-            if isLoad {
-                if bits(24, 1) == 1 || bits(12, 4) & 0b0010 == 0 {
-                    effects.append(.load([.scratch], `Object Code`.Address(base: base), width: count * width))
-                    for lane in held { effects.append(.mix(lane, [lane, .scratch])) }
-                } else {
-                    effects.append(.load(held, place, width: width))
-                }
-            } else {
-                effects.append(.mix(.scratch, held))
-                effects.append(width < 16 ? .store([.scratch], place, width: width) : .store(held, place, width: width))
+        let width = 1 << scale
+        let isSplit = !isMultiple || bits(12, 4) & 0b0010 == 0
+        let held = (0..<count).map { `Object Code`.Location.Lanes(register: (number(0) &+ Int($0)) & 31) }
+        if isSplit {
+            effects +=
+                isLoad
+                ? `Object Code`.Decoder.gathered(from: `Object Code`.Address(base: base), width: Int(count) << scale)
+                : [.mix(.scratch, held.flatMap(\.all))]
+        }
+        for (position, lanes) in held.enumerated() {
+            let place = `Object Code`.Address(base: base, displacement: Int64(position) << scale)
+            let given = scale == 4 ? lanes.all : [lanes.low]
+            switch (isLoad, isSplit) {
+            case (true, true): for lane in lanes.all { effects.append(.mix(lane, isMultiple ? [.scratch] : [lane, .scratch])) }
+
+            case (true, false):
+                effects.append(.load(given, place, width: width))
+                if scale < 4 { effects.append(.constant(lanes.high, 0)) }
+
+            case (false, true): effects.append(.store(given.map { _ in .scratch }, place, width: width))
+            case (false, false): effects.append(.store(given, place, width: width))
             }
         }
         if bits(23, 1) == 1 {
-            let index = bits(16, 5)
-            effects.append(index == 31 ? .offset(base, base, Int64(count * width)) : .sum(base, base, .general(index)))
+            let index = number(16)
+            effects.append(index == 31 ? .offset(base, base, Int64(count) << scale) : .sum(base, base, .general(index)))
         }
     }
 }

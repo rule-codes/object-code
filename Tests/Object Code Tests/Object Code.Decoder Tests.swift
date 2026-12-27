@@ -28,6 +28,33 @@ struct `Object Code.Decoder Tests` {
             + [F.Line(bytes: [0x48, 0x85, 0xD2]), F.Line(bytes: [0x75, 0x00]), F.Line(bytes: [0x48, 0x83, 0xC4, 0x40]), F.Line(bytes: [0xC3])]
         #expect(try F.verdict(machine: 62, [("root", lines)]).findings.map(\.kind) == kinds, "\(name)")
     }
+
+    @Test(arguments: `Object Code.Decoder Fixture`.casesARM64)
+    func `an arm64 instruction leaves these places secret`(held: `Object Code.Decoder Fixture`.Case) throws {
+        let secrets = try `Object Code.Decoder Fixture`.secrets(after: held, on: .arm64)
+        #expect(secrets == held.after, "\(held.before) | \(held.testDescription)")
+    }
+
+    @Test(arguments: `Object Code.Decoder Fixture`.casesAMD64)
+    func `an x86-64 instruction leaves these places secret`(held: `Object Code.Decoder Fixture`.Case) throws {
+        let secrets = try `Object Code.Decoder Fixture`.secrets(after: held, on: .amd64)
+        #expect(secrets == held.after, "\(held.before) | \(held.testDescription)")
+    }
+
+    @Test
+    func `a choice in a called function returns the secret it was given`() throws {
+        typealias F = `Object Code.Program Fixture`
+        let root = [F.a(0xAA1E_03F3, mark: "mark-word x1"), F.a(0x9400_0000, names: "choice"), F.a(0xB500_0020), F.a(0xAA13_03FE), F.a(0xD65F_03C0)]
+        let choice = [F.a(0x9A82_0020), F.a(0xD65F_03C0)]
+        #expect(try F.verdict([("root", root), ("choice", choice)]).findings.map(\.kind) == [.branch])
+    }
+
+    @Test
+    func `an instruction cut off by the end of its function is unknown`() throws {
+        typealias F = `Object Code.Program Fixture`
+        let verdict = try F.verdict(machine: 62, [("root", [F.Line(bytes: [0x90], mark: "mark-word %rsi"), F.Line(bytes: [0x48, 0x8B])])])
+        #expect(verdict.findings.map(\.kind) == [.unknown(.instruction)])
+    }
 }
 
 extension `Object Code.Decoder Tests` {

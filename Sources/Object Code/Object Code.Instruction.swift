@@ -1,12 +1,8 @@
 extension `Object Code` {
     internal struct Instruction: Hashable {
         let address: UInt64
-        let length: Int
+        let next: UInt64
         var effects: [Effect]
         var control: Control
     }
-}
-
-extension `Object Code`.Instruction {
-    var next: UInt64 { address &+ UInt64(length) }
 }

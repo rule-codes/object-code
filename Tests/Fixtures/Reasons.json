@@ -36,21 +36,21 @@
   },
   {
     "place": "Sources/Object Code/Object Code.Graph.swift resolve arithmetic",
-    "digest": "27782a3917d2a1ff-0b3cc9e86714340f",
+    "digest": "27782a3917d2a1ff-2a4799cc576f898f",
     "claim": "safe",
     "reason": "`base` is `functions.count` in `init(reading:)` before the functions of `unit` are appended, and `offset` is a position in `unit.functions`: from `unit.functions.enumerated()` or from `unit.function(at:)`, which returns a position of that array or nil. `init(reading:)` then appends every function of `unit`, so the sum is a position in one array in memory.",
     "writer": 9650
   },
   {
     "place": "Sources/Object Code/Object Code.Unit.swift relocated precondition",
-    "digest": "ebea5151bb7491ad-ad7b54f2bcdc2809",
+    "digest": "ebea5151bb7491ad-21d3ae4fe717b3ef",
     "claim": "safe",
     "reason": "`offset` is declared here as a UInt64, which is never below 0, so `Int(clamping: offset)` is from 0 to Int.max.",
     "writer": 9650
   },
   {
     "place": "Sources/Object Code/Object Code.Unit.swift relocated index",
-    "digest": "dd3fc4ed88a4faae-ad7b54f2bcdc2809",
+    "digest": "dd3fc4ed88a4faae-21d3ae4fe717b3ef",
     "claim": "safe",
     "reason": "`index` comes from `field`, which is `bytes.indices.dropFirst(…).prefix(width)`, a part of the positions of `bytes` itself; the loop writes single bytes and never changes the length of `bytes`.",
     "writer": 9650

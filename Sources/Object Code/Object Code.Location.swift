@@ -14,6 +14,4 @@ extension `Object Code`.Location {
     static let count = 102
 
     static func general(_ index: Int) -> Self { Self(index: index) }
-    static func low(_ index: Int) -> Self { Self(index: 32 + index) }
-    static func high(_ index: Int) -> Self { Self(index: 64 + index) }
 }

@@ -48,8 +48,7 @@ extension `Object Code`.Condition {
     func bound(against limit: Int64, isLoop: Bool) -> Int64? {
         switch self {
         case .below: limit
-        case .atMost: limit + 1
-        case .equal: limit + 1
+        case .atMost, .equal: limit < .max ? limit + 1 : nil
         case .different: isLoop && limit > 0 ? limit : nil
         case .atLeast, .above: nil
         }
