@@ -215,3 +215,98 @@ struct `Object Code.Image Tests` {
         #expect(findings == [kind])
     }
 }
+
+extension `Object Code.Image Tests` {
+    static let thunk: [UInt8] = [0x48, 0x8D, 0x35, 0, 0, 0, 0, 0xE9, 0, 0, 0, 0]
+
+    static let merged: [UInt8] = [0x53, 0x48, 0x89, 0xF3, 0xFF, 0xD3, 0x5B, 0xC3]
+
+    static func object(first: [UInt8] = thunk) throws(`Object Code`.Error) -> `Object Code`.Graph {
+        let code = first + thunk + merged + [0xE8, 0, 0, 0, 0, 0xC3] + [0xC3]
+        let isNamed = first.starts(with: thunk.prefix(3))
+        let bytes = `Object Code.Graph ELF Tests`.object(
+            sections: [
+                .init(
+                    name: ".text",
+                    flags: 6,
+                    bytes: code,
+                    relocations: (isNamed ? [(3, 4, 2, -4)] : []) + [(8, 3, 4, -4), (15, 5, 2, -4), (20, 3, 4, -4), (33, 6, 4, -4)]
+                )
+            ],
+            symbols: [
+                .init(name: "first", info: 0x12, section: 1, size: 12),
+                .init(name: "second", info: 0x12, section: 1, value: 12, size: 12),
+                .init(name: "sharedTm", info: 0x02, section: 1, value: 24, size: 8),
+                .init(name: "reader", info: 0x02, section: 1, value: 32, size: 6),
+                .init(name: "plain", info: 0x02, section: 1, value: 38, size: 1),
+                .init(name: "getenv", info: 0x10, section: 0),
+            ]
+        )
+        return try `Object Code`.Graph(reading: [(label: "f.o", bytes: bytes)])
+    }
+
+    static func name(_ verdict: `Object Code`.Hidden.Verdict) -> String {
+        switch verdict {
+        case .hidden: "hidden"
+        case .unknown: "unknown"
+        case .clean: "clean"
+        }
+    }
+
+    static func table(
+        code: [UInt8],
+        entries: [(offset: Int, symbol: UInt64, type: UInt64, addend: Int64)]
+    ) throws(`Object Code`.Error) -> `Object Code`.Graph {
+        let bytes = `Object Code.Graph ELF Tests`.object(
+            sections: [
+                .init(name: ".text", flags: 6, bytes: code, relocations: [(3, 3, 2, -4)]),
+                .init(name: ".rodata", flags: 2, bytes: [UInt8](repeating: 0, count: 16), relocations: entries),
+            ],
+            symbols: [
+                .init(name: "f", info: 0x12, section: 1, size: UInt64(code.count)),
+                .init(name: "getenv", info: 0x10, section: 0),
+                .init(name: "", info: 0x03, section: 2),
+                .init(name: "", info: 0x03, section: 1),
+            ]
+        )
+        return try `Object Code`.Graph(reading: [(label: "f.o", bytes: bytes)])
+    }
+}
+
+extension `Object Code.Image Tests` {
+    @Test
+    func `a call of a merged function's argument is a call of what each caller passes`() throws {
+        let graph = try `Object Code.Image Tests`.object()
+        #expect(graph.functions.map(\.name) == ["first", "second", "sharedTm", "reader", "plain"])
+        let own = graph.functions.map { $0.calls.filter { !$0.isPassed }.map(\.target) }
+        #expect(own == [[.function(2), .function(3)], [.function(2), .function(4)], [], [.external("getenv")], []])
+        #expect(graph.functions[2].calls.map(\.target) == [.function(3), .function(4)])
+        let names = `Object Code`.Hidden.verdicts(of: graph).map(`Object Code.Image Tests`.name)
+        #expect(names == ["hidden", "clean", "hidden", "hidden", "clean"])
+    }
+
+    @Test
+    func `a switch's jump through its table is no call`() throws {
+        let code: [UInt8] = [0x48, 0x8D, 0x0D, 0, 0, 0, 0, 0x48, 0x63, 0x04, 0x81, 0x48, 0x01, 0xC8, 0xFF, 0xE0, 0xC3, 0xC3]
+        let graph = try `Object Code.Image Tests`.table(code: code, entries: [(0, 4, 2, 16), (4, 4, 2, 21)])
+        #expect(graph.functions.map(\.calls) == [[]])
+    }
+}
+
+extension `Object Code.Image Tests` {
+    @Test
+    func `a caller that passes what cannot be followed keeps an indirect call of its own`() throws {
+        let graph = try `Object Code.Image Tests`.object(
+            first: [0x48, 0x8B, 0x30, 0x90, 0x90, 0x90, 0x90, 0xE9, 0, 0, 0, 0]
+        )
+        let names = `Object Code`.Hidden.verdicts(of: graph).map(`Object Code.Image Tests`.name)
+        #expect(names == ["unknown", "clean", "unknown", "hidden", "clean"])
+    }
+
+    @Test
+    func `a jump through a table of functions stays an indirect call`() throws {
+        let code: [UInt8] = [0x48, 0x8D, 0x0D, 0, 0, 0, 0, 0xFF, 0x24, 0xC1]
+        let graph = try `Object Code.Image Tests`.table(code: code, entries: [(0, 2, 1, 0), (8, 2, 1, 0)])
+        #expect(graph.functions.map { $0.calls.map(\.target) } == [[.indirect]])
+    }
+}

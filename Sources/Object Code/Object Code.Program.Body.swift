@@ -87,8 +87,9 @@ extension `Object Code`.Program.Body {
 }
 
 extension `Object Code`.Program.Body {
-    func returns(isARM: Bool) -> Set<UInt64> {
-        guard isComplete else { return [] }
+    func reading(isARM: Bool, at sites: Set<UInt64>, isTable: (`Object Code`.Target) -> Bool) -> Reading {
+        var reading = Reading()
+        guard isComplete else { return reading }
         var entries: [UInt64: `Object Code`.Program.Body.Holding] = [function.start: .init(isARM: isARM)]
         var jumps: [UInt64: Bool] = [:]
         var dispatched: `Object Code`.Program.Body.Holding?
@@ -110,10 +111,16 @@ extension `Object Code`.Program.Body {
                 guard var state = held else { continue }
                 for effect in instruction.effects { state.apply(effect) }
                 held = state
+                if sites.contains(instruction.address) { reading.held[instruction.address] = state }
                 switch instruction.control {
                 case .next: break
 
-                case .call, .callValue:
+                case .call:
+                    for location in `Object Code`.Call.Convention.clobbered(isARM: isARM) { state.registers[location] = nil }
+                    held = state
+
+                case .callValue(let location):
+                    reading.callees[instruction.address] = state.registers[location]
                     for location in `Object Code`.Call.Convention.clobbered(isARM: isARM) { state.registers[location] = nil }
                     held = state
 
@@ -125,8 +132,11 @@ extension `Object Code`.Program.Body {
                     if let address = inside(target) { flow(state, to: address) }
 
                 case .jumpValue(let location):
+                    reading.callees[instruction.address] = state.registers[location]
                     let isReturn = state.registers[location] == .resume
-                    jumps[instruction.address] = isReturn
+                    var isSwitch = false
+                    if case .landing(let table)? = state.registers[location] { isSwitch = isTable(table) }
+                    jumps[instruction.address] = isReturn || isSwitch
                     if !isReturn {
                         let joined = dispatched.map { $0.joined(state) } ?? state
                         if dispatched != joined {
@@ -143,6 +153,7 @@ extension `Object Code`.Program.Body {
                 for leader in leaders where tails[leader] != nil { flow(dispatched, to: leader) }
             }
         }
-        return Set(jumps.filter(\.value).keys)
+        reading.local = Set(jumps.filter(\.value).keys)
+        return reading
     }
 }

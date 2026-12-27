@@ -12,6 +12,7 @@ extension `Object Code` {
         let references: [(function: Int, address: UInt64, symbol: String)]
         let pointers: [(function: Int, address: UInt64, symbol: String, isLocal: Bool)]
         let lines: Lines
+        var passed: [(function: Int, address: UInt64, target: Site)] = []
     }
 }
 

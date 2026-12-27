@@ -144,21 +144,127 @@ extension `Object Code`.Image {
 }
 
 extension `Object Code`.Image {
+    private typealias Entry = (function: Int, address: UInt64, target: `Object Code`.Unit.Site)
+
     var called: `Object Code`.Unit {
-        var returns: [Int: Set<UInt64>] = [:]
-        let sites = unit.sites.filter { site in
-            guard case .indirect = site.target else { return true }
-            let held = returns[site.function] ?? `Object Code`.Program.Body(unit.functions[site.function], in: self).returns(isARM: isARM)
-            returns[site.function] = held
-            return !held.contains(site.address)
+        var readings: [Int: `Object Code`.Program.Body.Reading] = [:]
+        let callers = callers()
+        let sought = Dictionary(grouping: callers.values.joined(), by: \.function).mapValues { Set($0.map(\.address)) }
+        func reading(of function: Int) -> `Object Code`.Program.Body.Reading {
+            if let held = readings[function] { return held }
+            let body = `Object Code`.Program.Body(unit.functions[function], in: self)
+            let held = body.reading(isARM: isARM, at: sought[function] ?? []) { isTable($0, in: body.function) }
+            readings[function] = held
+            return held
+        }
+
+        var sites: [Entry] = []
+        var asked: [UInt64: Parameter] = [:]
+        for site in unit.sites {
+            guard case .indirect = site.target else {
+                sites.append(site)
+                continue
+            }
+            let read = reading(of: site.function)
+            if read.local.contains(site.address) { continue }
+            if case .given(let location)? = read.callees[site.address], callers[site.function] != nil {
+                asked[site.address] = Parameter(function: site.function, location: location)
+            } else {
+                sites.append(site)
+            }
+        }
+
+        var targets: [Parameter: [`Object Code`.Unit.Site]] = [:]
+        var forwards: [Parameter: Set<Parameter>] = [:]
+        var forwarded: [(function: Int, address: UInt64, parameter: Parameter)] = []
+        var unresolved: Set<Parameter> = []
+        var pending = Array(Set(asked.values))
+        var seen = Set(pending)
+        while let parameter = pending.popLast() {
+            for caller in callers[parameter.function] ?? [] {
+                switch reading(of: caller.function).held[caller.address]?.registers[parameter.location] {
+                case .code(let target)?:
+                    let passed = site(of: target)
+                    sites.append((caller.function, caller.address, passed))
+                    targets[parameter, default: []].append(passed)
+
+                case .given(let location)? where callers[caller.function] != nil:
+                    let other = Parameter(function: caller.function, location: location)
+                    forwards[parameter, default: []].insert(other)
+                    forwarded.append((caller.function, caller.address, other))
+                    if seen.insert(other).inserted { pending.append(other) }
+
+                default:
+                    sites.append((caller.function, caller.address, .indirect))
+                    unresolved.insert(parameter)
+                }
+            }
+        }
+
+        func reached(from parameter: Parameter) -> [`Object Code`.Unit.Site] {
+            var visited: Set<Parameter> = [parameter]
+            var rest = [parameter]
+            var found: [`Object Code`.Unit.Site] = []
+            var held: Set<`Object Code`.Unit.Site> = []
+            var isUnresolved = false
+            while let next = rest.popLast() {
+                if unresolved.contains(next) { isUnresolved = true }
+                for target in targets[next] ?? [] where held.insert(target).inserted { found.append(target) }
+                for other in forwards[next] ?? [] where visited.insert(other).inserted { rest.append(other) }
+            }
+            if isUnresolved { found.append(.indirect) }
+            return found
+        }
+
+        var passed: [Entry] = []
+        for (address, parameter) in asked.sorted(by: { $0.key < $1.key }) {
+            passed += reached(from: parameter).map { (parameter.function, address, $0) }
+        }
+        for site in forwarded {
+            passed += reached(from: site.parameter).map { (site.function, site.address, $0) }
         }
         return `Object Code`.Unit(
             object: unit.object,
             functions: unit.functions,
-            sites: sites,
+            sites: sites.sorted { $0.address < $1.address },
             references: unit.references,
             pointers: unit.pointers,
-            lines: unit.lines
+            lines: unit.lines,
+            passed: passed
         )
+    }
+
+    private func callers() -> [Int: [(function: Int, address: UInt64)]] {
+        var merged: [String: Int] = [:]
+        for (offset, function) in unit.functions.enumerated() where !function.isExternal && function.name.hasSuffix("Tm") {
+            merged[function.name] = offset
+        }
+        guard !merged.isEmpty else { return [:] }
+        let offsets = Set(merged.values)
+        var callers: [Int: [(function: Int, address: UInt64)]] = [:]
+        for site in unit.sites {
+            let callee: Int? =
+                switch site.target {
+                case .address(let address): unit.function(at: address).flatMap { unit.functions[$0].start == address ? $0 : nil }
+                case .symbol(let name, _): merged[name]
+                case .indirect: nil
+                }
+            guard let callee, offsets.contains(callee) else { continue }
+            callers[callee, default: []].append((site.function, site.address))
+        }
+        return callers.filter { callee, sites in sites.contains { $0.function != callee } }
+    }
+
+    private func site(of target: `Object Code`.Target) -> `Object Code`.Unit.Site {
+        switch target {
+        case .address(let address): unit.function(at: address) == nil ? .indirect : .address(address)
+        case .symbol(let name, let addend): addend == 0 ? .symbol(name: name, isLocal: false) : .indirect
+        }
+    }
+
+    private func isTable(_ target: `Object Code`.Target, in function: (name: String, isExternal: Bool, start: UInt64, end: UInt64)) -> Bool {
+        guard case .address(let table) = target, section(at: table)?.isCode == false, case .address(let first)? = relocations[table]?.target
+        else { return false }
+        return function.start < first && first < function.end
     }
 }

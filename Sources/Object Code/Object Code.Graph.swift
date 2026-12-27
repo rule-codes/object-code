@@ -76,6 +76,7 @@ extension `Object Code`.Graph {
             local[function.name] = offset
         }
         let sites = Dictionary(grouping: unit.sites) { owners[$0.function] }
+        let passed = Dictionary(grouping: unit.passed) { owners[$0.function] }
         let pointers = Dictionary(grouping: unit.pointers) { owners[$0.function] }
         let references = Dictionary(grouping: unit.references) { owners[$0.function] }
         func line(_ address: UInt64, in part: Int) -> `Object Code`.Line? {
@@ -90,6 +91,11 @@ extension `Object Code`.Graph {
                 let (target, part) = Self.resolve(site.target, in: unit, owners: owners, indices: indices, local: local, exported: exported)
                 if part, target == own { continue }
                 calls.append(`Object Code`.Call(target: target, address: site.address, line: line(site.address, in: site.function)))
+            }
+            for site in passed[offset] ?? [] {
+                let (target, _) = Self.resolve(site.target, in: unit, owners: owners, indices: indices, local: local, exported: exported)
+                let at = line(site.address, in: site.function)
+                calls.append(`Object Code`.Call(target: target, address: site.address, line: at, isPassed: true))
             }
             let isAllocating = calls.contains { Self.isFrameAllocation($0.target) }
             if isAllocating || calls.contains(where: { Self.isTaskStart($0.target) }) {
