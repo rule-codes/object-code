@@ -35,6 +35,15 @@ struct `Object Code.Flow Tests` {
         #expect(verdict.findings.first?.function == "f")
     }
 
+    @Test(arguments: [UInt32(0x5400_0049), 0x5400_0040])
+    func `a compare with the largest number bounds nothing`(branch: UInt32) throws {
+        typealias F = `Object Code.Program Fixture`
+        let verdict = try F.verdict([
+            ("root", [F.a(0x92F0_0001, mark: "mark-word x2"), F.a(0xEB01_001F), F.a(branch), Self.ret, Self.ret])
+        ])
+        #expect(verdict.isClean)
+    }
+
     @Test(arguments: ["mark-word x1", "mark-bytes x1"])
     func `an unknown function that reaches a secret through a pointer is unknown`(mark: String) throws {
         typealias F = `Object Code.Program Fixture`
