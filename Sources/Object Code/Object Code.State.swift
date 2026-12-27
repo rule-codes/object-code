@@ -65,6 +65,22 @@ extension `Object Code`.State {
         )
     }
 
+    static func extent(_ count: `Object Code`.Value, of size: Int64) -> `Object Code`.Value {
+        let end = `Object Code`.Bound.scaled(count.bound, by: size)
+        return `Object Code`.Value(isSecret: count.isSecret, limit: end.map { max($0 &- 8, 1) })
+    }
+
+    static func extended(_ value: `Object Code`.Value, width: Int, isSigned: Bool) -> `Object Code`.Value {
+        let sign = Int64(1) << Int64(8 &* width &- 1)
+        let end = sign &* 2
+        let constant = value.constant.map { constant in
+            let low = constant & (end &- 1)
+            return isSigned && low >= sign ? low &- end : low
+        }
+        let limit = isSigned ? value.limit.flatMap { $0 <= sign ? $0 : nil } : width < 4 ? min(value.limit ?? end, end) : value.limit
+        return `Object Code`.Value(isSecret: value.isSecret, constant: constant, limit: constant == nil ? limit : nil)
+    }
+
     static func sum(_ left: `Object Code`.Value, _ right: `Object Code`.Value) -> `Object Code`.Value {
         if let distance = right.constant { return offset(left, by: distance).secret(right.isSecret) }
         if let distance = left.constant { return offset(right, by: distance).secret(left.isSecret) }

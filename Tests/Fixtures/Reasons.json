@@ -36,37 +36,37 @@
   },
   {
     "place": "Sources/Object Code/Object Code.Graph.swift resolve arithmetic",
-    "digest": "639907516ebde11c-de43330f7585036b",
+    "digest": "639907516ebde11c-9c0e288144eda732",
     "claim": "safe",
     "reason": "`base` is `functions.count` in `init(reading:)` before the functions of `unit` are appended, and `offset` is a position in `unit.functions`: from `unit.functions.enumerated()` or from `unit.function(at:)`, which returns a position of that array or nil. `init(reading:)` then appends every function of `unit`, so the sum is a position in one array in memory.",
-    "writer": 9650
+    "writer": 10495
   },
   {
     "place": "Sources/Object Code/Object Code.Program.swift image index",
-    "digest": "93ec21ce2c1adb6c-94b4a280e50bddb4",
+    "digest": "93ec21ce2c1adb6c-1396f23a62a53af7",
     "claim": "safe",
     "reason": "Every `Entry` holds a position of `images`, a constant: `init` and `roots` take it from `images.enumerated()`, and `address(of:offset:)` takes it from a section region, which only `resolve` makes, from the `image` of an entry.",
-    "writer": 9825
+    "writer": 10495
   },
   {
     "place": "Sources/Object Code/Object Code.State.swift subscript index",
-    "digest": "259fa2d5546b28be-f303678b71edaab3",
+    "digest": "259fa2d5546b28be-37a9c0f98550621e",
     "claim": "safe",
     "reason": "`registers` always has one value for each of the 102 locations in `Location.all`: it starts as `open`, a map over `Location.all`, and is changed only by this subscript, which keeps the length, and by `settled`, which maps it. `Location.index` is written only in `Location.init`, which is private: `general` gives 0 to 31, `low` 32 to 63, `high` 64 to 95, and the constants are 96 to 101.",
-    "writer": 9825
+    "writer": 10495
   },
   {
     "place": "Sources/Object Code/Object Code.State.swift subscript index",
-    "digest": "00252a9611fc896a-5deeb010ff8125d8",
+    "digest": "00252a9611fc896a-db692fcd4565c9e5",
     "claim": "safe",
     "reason": "`registers` always has one value for each of the 102 locations in `Location.all`: it starts as `open`, a map over `Location.all`, and is changed only by this subscript, which keeps the length, and by `settled`, which maps it. `Location.index` is written only in `Location.init`, which is private: `general` gives 0 to 31, `low` 32 to 63, `high` 64 to 95, and the constants are 96 to 101.",
-    "writer": 9825
+    "writer": 10495
   },
   {
     "place": "Sources/Object Code/Object Code.Unit.swift relocated index",
-    "digest": "4c781686e66859e6-1af3ed2afa18ceb6",
+    "digest": "4c781686e66859e6-ce3b5ec5fd8cdbd1",
     "claim": "safe",
     "reason": "`index` comes from `field`, which is `bytes.indices.dropFirst(…).prefix(width)`, a part of the positions of `bytes` itself; the loop writes single bytes and never changes the length of `bytes`.",
-    "writer": 9650
+    "writer": 10495
   }
 ]

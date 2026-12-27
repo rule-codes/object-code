@@ -205,6 +205,11 @@ extension `Object Code`.Flow.Pass {
 
         case .scale(let into, let from, let factor): state[into] = `Object Code`.State.scaled(state[from], by: factor)
 
+        case .extent(let into, let from, let size): state[into] = `Object Code`.State.extent(state[from], of: size)
+
+        case .extend(let into, let from, let width, let isSigned):
+            state[into] = `Object Code`.State.extended(state[from], width: width, isSigned: isSigned)
+
         case .bound(let into, let limit):
             guard state[into].constant == nil else { return }
             state[into].limit = min(state[into].limit ?? limit, limit)

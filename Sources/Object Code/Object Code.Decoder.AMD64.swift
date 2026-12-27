@@ -11,6 +11,7 @@ extension `Object Code`.Decoder {
         var isVEX = false
         var vector: Int = 0
         var width: Int = 16
+        var unit: Int64 = 1
         var place: `Object Code`.Address?
         var isIndirect = false
         var immediate: Int64 = 0
@@ -82,8 +83,16 @@ extension `Object Code`.Decoder.AMD64 {
             isVEX = true
             rex = ~payload.0 >> 5 & 7 | payload.1 >> 4 & 8
             vector = Int(~payload.1 >> 3 & 0xF)
-            width = 16 << Int(first == 0xC4 ? payload.1 >> 2 & 1 : byte() >> 5 & 3)
             prefixes.formUnion(Self.implied(payload.1))
+            if first == 0xC4 {
+                width = 16 << Int(payload.1 >> 2 & 1)
+            } else {
+                let last = byte()
+                width = 16 << Int(last >> 5 & 3)
+                let element = Tuple.element(map: instruction.map, prefix: payload.1 & 3, opcode: opcode, isWide: isWide)
+                unit = Tuple(map: instruction.map, prefix: payload.1 & 3, opcode: opcode)
+                    .size(vector: Int64(width), element: element, isWide: isWide, isBroadcast: last & 0x10 != 0)
+            }
             rest = rest.dropFirst()
 
         default: rest = rest.dropFirst(instruction.map == .primary ? 0 : instruction.map == .escape0F ? 1 : 2)
@@ -120,7 +129,7 @@ extension `Object Code`.Decoder.AMD64 {
         }
         let field = next &- UInt64(truncatingIfNeeded: rest.count)
         let width = isLong ? 4 : mode == 1 ? 1 : 0
-        place.displacement = Self.integer(rest.prefix(width))
+        place.displacement = Self.integer(rest.prefix(width)) &* (isLong ? 1 : unit)
         rest = rest.dropFirst(width)
         if let relocation = relocations.first(where: { $0.field == field })?.relocation {
             let bias = isRelative ? Int64(bitPattern: next &- field) : 0
@@ -354,7 +363,16 @@ extension `Object Code`.Decoder.AMD64 {
         case 0x98: effects.append(.mix(.general(0), [.general(0)]))
         case 0x99: effects.append(.mix(.general(2), [.general(0)]))
 
-        case 0xA4, 0xA5, 0xAA, 0xAB: string()
+        case 0x9C:
+            effects.append(.mix(.scratch, [.flags]))
+            push(.scratch)
+
+        case 0x9D:
+            pop(.other)
+            effects.append(.mix(.flags, [.other]))
+
+        case 0xA0...0xA3: absolute(isByte: isByte)
+        case 0xA4...0xA7, 0xAA...0xAF: string()
         case 0xA8: effects.append(.mix(.flags, [low(.general(0), as: .left)]))
         case 0xA9: effects.append(.mix(.flags, [.general(0)]))
         case 0xB0...0xB7: put(.zero, into: general(Int(opcode & 7 | (rex & 1) << 3), isByte: true), width: 1)
@@ -405,18 +423,71 @@ extension `Object Code`.Decoder.AMD64 {
         }
     }
 
+    private mutating func absolute(isByte: Bool) {
+        let address = prefixes.contains(0x67) ? immediate & 0xFFFF_FFFF : immediate
+        let isThread = !prefixes.isDisjoint(with: [0x64, 0x65])
+        place = `Object Code`.Address(
+            target: isThread ? .symbol("thread", 0) : relocations.first?.relocation.target ?? .address(UInt64(bitPattern: address))
+        )
+        if opcode < 0xA2 {
+            put(read(isByte: isByte), into: .general(0), width: isByte ? 1 : size)
+        } else {
+            write(isByte ? low(.general(0), as: .right) : .general(0), isByte: isByte)
+        }
+    }
+
     private mutating func string() {
         let isRepeated = prefixes.contains(0xF3) || prefixes.contains(0xF2)
-        if isRepeated { effects.append(.time([.general(1)])) }
-        let isCopy = opcode < 0xA8
-        let width = isRepeated ? 8 : opcode & 1 == 0 ? 1 : size
-        if isCopy { effects.append(.load([.scratch], `Object Code`.Address(base: .general(6), index: isRepeated ? .general(1) : nil), width: width)) }
-        let value = isCopy ? `Object Code`.Location.scratch : .general(0)
-        effects.append(.store([value], `Object Code`.Address(base: .general(7), index: isRepeated ? .general(1) : nil), width: width))
-        for register in (isCopy ? [6, 7] : [7]).map(`Object Code`.Location.general) {
-            effects.append(isRepeated ? .sum(register, register, .general(1)) : .offset(register, register, Int64(width)))
+        let (result, count, from, into) = (`Object Code`.Location.general(0), `Object Code`.Location.general(1), `Object Code`.Location.general(6), `Object Code`.Location.general(7))
+        let size = opcode & 1 == 0 ? 1 : size
+        let width = isRepeated ? 8 : size
+        if isRepeated {
+            effects.append(.time([count]))
+            effects.append(.extent(.other, count, Int64(size)))
         }
-        if isRepeated { effects.append(.constant(.general(1), 0)) }
+        let source = `Object Code`.Address(base: from, index: isRepeated ? .other : nil)
+        let target = `Object Code`.Address(base: into, index: isRepeated ? .other : nil)
+        var compared: [`Object Code`.Location] = []
+        var moved = [from, into]
+        switch opcode & 0xFE {
+        case 0xA4:
+            effects.append(.load([.scratch], source, width: width))
+            effects.append(.store([.scratch], target, width: width))
+
+        case 0xA6:
+            effects.append(.load([.left], source, width: width))
+            effects.append(.load([.scratch], target, width: width))
+            compared = [.left, .scratch]
+
+        case 0xAA:
+            effects.append(.store([result], target, width: width))
+            moved = [into]
+
+        case 0xAC:
+            effects.append(.load([.scratch], source, width: width))
+            put(.scratch, into: result, width: size)
+            moved = [from]
+
+        default:
+            effects.append(.load([.scratch], target, width: width))
+            compared = [size == 1 ? low(result, as: .left) : result, .scratch]
+            moved = [into]
+        }
+        guard isRepeated else {
+            if !compared.isEmpty { effects.append(.mix(.flags, compared)) }
+            for register in moved { effects.append(.offset(register, register, Int64(size))) }
+            return
+        }
+        if compared.isEmpty {
+            effects.append(.scale(.other, count, Int64(size)))
+            effects.append(.constant(count, 0))
+        } else {
+            effects.append(.time(compared))
+            effects.append(.mix(.flags, compared + [.flags, count]))
+            effects.append(.mix(count, compared + [count]))
+            effects.append(.mix(.other, [count]))
+        }
+        for register in moved { effects.append(.sum(register, register, .other)) }
     }
 
     private mutating func unary(isByte: Bool) {
@@ -666,6 +737,16 @@ extension `Object Code`.Decoder.AMD64 {
         spread(isShuffle || isImmediateShift ? value.all : lanes.all + value.all, into: isImmediateShift ? operandLanes : lanes)
     }
 
+    private var isStringComparison: Bool { instruction.map == .escape0F3A && (0x60...0x63).contains(opcode) }
+
+    private mutating func compareStrings() {
+        let value = readLanes()
+        let isCounted = opcode < 0x62
+        effects.append(.mix(.other, lanes.all + value.all + (isCounted ? [.general(0), .general(2)] : [])))
+        let result = opcode & 1 == 1 ? [.general(1)] : `Object Code`.Location.Lanes(register: 0).all
+        for location in result + [.flags] { effects.append(.mix(location, [.other])) }
+    }
+
     private mutating func extended() {
         let isGeneral = instruction.map == .escape0F38 && opcode >= 0xF0
         if isGeneral {
@@ -688,6 +769,7 @@ extension `Object Code`.Decoder.AMD64 {
             for lane in lanes.all { effects.append(.mix(lane, [lane, value])) }
             return
         }
+        if isStringComparison { return compareStrings() }
         let value = readLanes()
         if instruction.map == .escape0F38, opcode == 0x17 {
             effects.append(.mix(.flags, lanes.all + value.all))
@@ -707,6 +789,7 @@ extension `Object Code`.Decoder.AMD64 {
             return
         }
         guard instruction.modRM != nil else { return }
+        if isStringComparison { return compareStrings() }
         let isStore = instruction.map == .escape0F && [0x11, 0x13, 0x17, 0x29, 0x2B, 0x7F, 0xD6, 0xE7].contains(opcode)
         if isStore, let place {
             let isScalar = !prefixes.isDisjoint(with: [0xF2, 0xF3]) && opcode == 0x11

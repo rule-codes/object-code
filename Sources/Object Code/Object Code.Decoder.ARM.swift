@@ -178,8 +178,9 @@ extension `Object Code`.Decoder.ARM {
                 let isScaled = amount != 0
                 let isLeft = isExtended || bits(22, 2) == 0
                 let factor = Int64(1) << Int64(amount)
-                if isScaled { effects.append(isLeft ? .scale(.scratch, general(16), factor) : .mix(.scratch, [general(16)])) }
-                let right = isScaled ? `Object Code`.Location.scratch : general(16)
+                let given = isExtended ? extended(16) : general(16)
+                if isScaled { effects.append(isLeft ? .scale(.scratch, given, factor) : .mix(.scratch, [given])) }
+                let right = isScaled ? `Object Code`.Location.scratch : given
                 effects.append(bits(30, 1) == 1 ? .difference(into, left, right) : .sum(into, left, right))
             }
             if into == .zero, bits(30, 1) == 1, !isExtended, bits(10, 6) == 0 { effects.append(.order(left, general(16))) }
@@ -214,6 +215,13 @@ extension `Object Code`.Decoder.ARM {
         default:
             effects.append(.unknown(inputs + [general(0)]))
         }
+    }
+
+    private mutating func extended(_ low: UInt32) -> `Object Code`.Location {
+        let option = bits(13, 3)
+        guard option & 3 != 3 else { return general(low) }
+        effects.append(.extend(.scratch, general(low), width: 1 << (option & 3), isSigned: option & 4 != 0))
+        return .scratch
     }
 
     private mutating func vector() {
@@ -371,9 +379,10 @@ extension `Object Code`.Decoder.ARM {
     }
 
     private mutating func pair(isVector: Bool) {
-        let scale = isVector ? 2 + bits(30, 2) : (bits(30, 2) == 2 ? 3 : 2)
+        let isTagged = !isVector && bits(30, 2) == 1 && bits(22, 1) == 0
+        let scale = isVector ? 2 + bits(30, 2) : (bits(30, 2) == 2 || isTagged ? 3 : 2)
         let size = 1 << scale
-        let shift = signed(15, 7) << scale
+        let shift = signed(15, 7) << (isTagged ? 4 : scale)
         let mode = bits(23, 2)
         let base = pointer(5)
         if mode == 3 { effects.append(.offset(base, base, shift)) }
@@ -394,6 +403,7 @@ extension `Object Code`.Decoder.ARM {
         let size = 1 << scale
         let isLoad = isVector ? bits(22, 1) == 1 : bits(22, 2) != 0
         let isAtomic = bits(24, 1) == 0 && bits(21, 1) == 1 && bits(10, 2) == 0
+        if !isVector, bits(24, 1) == 0, bits(21, 1) == 1, bits(10, 1) == 1 { return authenticated() }
         if !isVector, !isAtomic, bits(30, 2) == 3, bits(22, 2) == 2 { return }
         let base = pointer(5)
         let locations = held(0, isVector: isVector, width: size)
@@ -416,7 +426,7 @@ extension `Object Code`.Decoder.ARM {
             default: place.displacement = signed(12, 9)
             }
         } else if bits(10, 2) == 0b10 {
-            place.index = general(16)
+            place.index = extended(16)
             place.scale = bits(12, 1) == 1 ? Int64(size) : 1
         } else if bits(12, 4) != 0b1100 {
             exchange(size: size)
@@ -425,6 +435,14 @@ extension `Object Code`.Decoder.ARM {
         access(locations, place, width: size, isLoad: isLoad || isAtomic)
         if isVector, isLoad, size < 16 { effects.append(.constant(lanes(0).high, 0)) }
         if let after { effects.append(.offset(base, base, after)) }
+    }
+
+    private mutating func authenticated() {
+        let base = pointer(5)
+        let distance = (signed(22, 1) << 9 | Int64(bits(12, 9))) << 3
+        let isWritten = bits(11, 1) == 1
+        if isWritten { effects.append(.offset(base, base, distance)) }
+        effects.append(.load([general(0)], `Object Code`.Address(base: base, displacement: isWritten ? 0 : distance), width: 8))
     }
 
     private mutating func exchange(size: Int) {

@@ -11,6 +11,8 @@ extension `Object Code` {
         case insert(Location, Location)
         case narrow(Location, Location)
         case scale(Location, Location, Int64)
+        case extent(Location, Location, Int64)
+        case extend(Location, Location, width: Int, isSigned: Bool)
         case bound(Location, Int64)
         case compare(Location, Int64)
         case order(Location, Location)
@@ -27,7 +29,11 @@ extension `Object Code`.Effect {
     var reads: [`Object Code`.Location] {
         switch self {
         case .constant, .bound, .compare, .order: []
-        case .move(_, let from), .offset(_, let from, _), .narrow(_, let from), .byte(_, let from), .insert(_, let from), .scale(_, let from, _): [from]
+
+        case .move(_, let from), .offset(_, let from, _), .narrow(_, let from), .byte(_, let from), .insert(_, let from), .scale(_, let from, _), .extent(_, let from, _),
+            .extend(_, let from, _, _):
+            [from]
+
         case .mask(_, let from), .mix(_, let from), .time(let from), .unknown(let from): from
         case .sum(_, let left, let right), .difference(_, let left, let right): [left, right]
         case .choose(_, let from, let conditions): from + conditions
@@ -39,7 +45,8 @@ extension `Object Code`.Effect {
     var writes: [`Object Code`.Location] {
         switch self {
         case .constant(let into, _), .move(let into, _), .offset(let into, _, _), .mask(let into, _), .sum(let into, _, _),
-            .difference(let into, _, _), .narrow(let into, _), .byte(let into, _), .insert(let into, _), .scale(let into, _, _), .mix(let into, _), .choose(let into, _, _), .address(let into, _):
+            .difference(let into, _, _), .narrow(let into, _), .byte(let into, _), .insert(let into, _), .scale(let into, _, _), .extent(let into, _, _),
+            .extend(let into, _, _, _), .mix(let into, _), .choose(let into, _, _), .address(let into, _):
             [into]
 
         case .load(let into, _, _): into

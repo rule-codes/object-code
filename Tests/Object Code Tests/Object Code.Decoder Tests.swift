@@ -41,6 +41,12 @@ struct `Object Code.Decoder Tests` {
         #expect(secrets == held.after, "\(held.before) | \(held.testDescription)")
     }
 
+    @Test(arguments: `Object Code.Decoder Fixture`.casesEVEX)
+    func `an AVX-512 instruction reads nothing below its scaled displacement`(held: `Object Code.Decoder Fixture`.Case) throws {
+        let secrets = try `Object Code.Decoder Fixture`.secrets(after: held, on: .amd64)
+        #expect(secrets == held.after, "\(held.testDescription)")
+    }
+
     @Test
     func `a choice in a called function returns the secret it was given`() throws {
         typealias F = `Object Code.Program Fixture`
