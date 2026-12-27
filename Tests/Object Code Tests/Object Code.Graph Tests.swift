@@ -338,3 +338,89 @@ extension `Object Code.Graph Tests`.Test.`Edge Case` {
         #expect(path == "x.o")
     }
 }
+
+extension `Object Code.Graph Tests`.Test.Unit {
+    @Test
+    func `what is read after a suspension belongs to the async function and to its callers`() throws {
+        let bytes = `Object Code.Graph Tests`.object(
+            code: [
+                `Object Code.Graph Tests`.bl, `Object Code.Graph Tests`.ret,
+                `Object Code.Graph Tests`.bl, `Object Code.Graph Tests`.ret,
+                `Object Code.Graph Tests`.bl, `Object Code.Graph Tests`.ret,
+            ],
+            branches: [(0, 3), (8, 4), (16, 0)],
+            symbols: [
+                .init(name: "_$s1a4lateyyYaF", isExternal: true, section: 1, value: 0),
+                .init(name: "_$s1a4lateyyYaFTY1_", isExternal: false, section: 1, value: 8),
+                .init(name: "_$s1a6calleryyYaF", isExternal: true, section: 1, value: 16),
+                .init(name: "_swift_task_switch", isExternal: true, section: 0, value: 0),
+                .init(name: "_clock_gettime", isExternal: true, section: 0, value: 0),
+            ]
+        )
+        let graph = try `Object Code`.Graph(reading: [("a.o", bytes)])
+        #expect(graph.functions.map(\.name) == ["_$s1a4lateyyYaF", "_$s1a6calleryyYaF"])
+        #expect(graph.functions[0].calls.map(\.target) == [.external("_swift_task_switch"), .external("_clock_gettime")])
+        #expect(
+            `Object Code`.Hidden.verdicts(of: graph) == [
+                .hidden([.clock], calls: [graph.functions[0].calls[1]], references: []),
+                .hidden([.clock], calls: graph.functions[1].calls, references: []),
+            ]
+        )
+        #expect(`Object Code`.Hop.verdicts(of: graph).first == .switches([graph.functions[0].calls[0]]))
+    }
+
+    @Test
+    func `a jump into an own continuation is no call, and a resumed coroutine belongs to its function`() throws {
+        let bytes = `Object Code.Graph Tests`.object(
+            code: [
+                `Object Code.Graph Tests`.bl, `Object Code.Graph Tests`.ret,
+                `Object Code.Graph Tests`.bl, `Object Code.Graph Tests`.ret,
+                `Object Code.Graph Tests`.bl, `Object Code.Graph Tests`.ret,
+            ],
+            branches: [(0, 1), (8, 2), (16, 3)],
+            symbols: [
+                .init(name: "_$s1a1SV1ySivM", isExternal: true, section: 1, value: 0),
+                .init(name: "_$s1a1SV1ySivM.resume.0", isExternal: false, section: 1, value: 8),
+                .init(name: "_$s1a1SV1ySivM.resume.0Tm", isExternal: false, section: 1, value: 16),
+                .init(name: "_getenv", isExternal: true, section: 0, value: 0),
+            ]
+        )
+        let graph = try `Object Code`.Graph(reading: [("a.o", bytes)])
+        #expect(graph.functions.map(\.name) == ["_$s1a1SV1ySivM", "_$s1a1SV1ySivM.resume.0Tm"])
+        #expect(graph.functions[0].calls.map(\.target) == [.function(1)])
+        #expect(graph.functions[1].calls.map(\.target) == [.external("_getenv")])
+    }
+
+    @Test
+    func `an async function pointer is a call where the function allocates a frame, and only there`() throws {
+        let bytes = `Object Code.Graph Tests`.object(
+            code: [
+                `Object Code.Graph Tests`.bl, 0x9000_0000, `Object Code.Graph Tests`.ret,
+                0x9000_0000, `Object Code.Graph Tests`.ret,
+                `Object Code.Graph Tests`.bl, `Object Code.Graph Tests`.ret,
+            ],
+            branches: [(0, 3), (20, 4)],
+            pages: [(4, 5), (12, 5)],
+            symbols: [
+                .init(name: "_$s1a6calleryyYaF", isExternal: true, section: 1, value: 0),
+                .init(name: "_$s1a5makeryyF", isExternal: true, section: 1, value: 12),
+                .init(name: "_$s1a5sleepyyYaF", isExternal: false, section: 1, value: 20),
+                .init(name: "_swift_task_alloc", isExternal: true, section: 0, value: 0),
+                .init(name: "_clock_gettime", isExternal: true, section: 0, value: 0),
+                .init(name: "_$s1a5sleepyyYaFTu", isExternal: true, section: 0, value: 0),
+            ]
+        )
+        let graph = try `Object Code`.Graph(reading: [("a.o", bytes)])
+        #expect(graph.functions[0].calls.map(\.target) == [.external("_swift_task_alloc"), .function(2)])
+        #expect(graph.functions[1].calls.isEmpty)
+    }
+
+    @Test(arguments: [
+        "_$ss5ClockPsE5sleep3for9tolerancey8DurationQz_AGSgtYaKFs010ContinuousA0V_Tg5",
+        "_$ss5ClockPsE5sleep3for9tolerancey8DurationQz_AGSgtYaKFs010SuspendingA0V_Tg5",
+    ])
+    func `a specialised sleep compiled into the package reads the clock`(name: String) {
+        let graph = `Object Code`.Graph(functions: [`Object Code`.Function(name: name, object: "a.o", isExternal: false, calls: [])])
+        #expect(`Object Code`.Hidden.verdicts(of: graph) == [.hidden([.clock], calls: [], references: [])])
+    }
+}

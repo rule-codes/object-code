@@ -16,68 +16,132 @@ extension `Object Code`.Graph {
             let file = try `Object Code`.File(object: object.label, bytes: object.bytes)
             units.append(try `Object Code`.Unit(object: object.label, file: file))
         }
-        let every = units.lazy.flatMap(\.functions)
+        let owners = units.map { unit in Self.owners(of: unit.functions.map(\.name)) }
+        var indices: [[Int]] = []
+        indices.reserveCapacity(units.count)
+        var count = 0
+        for owner in owners {
+            var index: [Int] = []
+            index.reserveCapacity(owner.count)
+            for (offset, held) in owner.enumerated() {
+                index.append(held == offset ? count : 0)
+                if held == offset { count += 1 }
+            }
+            for (offset, held) in owner.enumerated() where held != offset { index[offset] = index[held] }
+            indices.append(index)
+        }
         var exported: [String: Int] = [:]
-        for (index, function) in every.enumerated() where function.isExternal && exported[function.name] == nil {
-            exported[function.name] = index
+        for (unit, index) in zip(units, indices) {
+            for (offset, function) in unit.functions.enumerated() where function.isExternal && exported[function.name] == nil {
+                exported[function.name] = index[offset]
+            }
         }
         var functions: [`Object Code`.Function] = []
-        functions.reserveCapacity(every.count)
-        for unit in units {
-            let base = functions.count
-            var local: [String: Int] = [:]
-            for (offset, function) in unit.functions.enumerated() where local[function.name] == nil {
-                local[function.name] = offset
-            }
-            let calls = Dictionary(grouping: unit.sites, by: \.function)
-            let references = Dictionary(grouping: unit.references, by: \.function)
-            for (offset, function) in unit.functions.enumerated() {
-                let sites = calls[offset] ?? []
-                functions.append(
-                    `Object Code`.Function(
-                        name: function.name,
-                        object: unit.object,
-                        isExternal: function.isExternal,
-                        calls: sites.map { site in
-                            `Object Code`.Call(
-                                target: Self.resolve(site.target, in: unit, base: base, local: local, exported: exported),
-                                address: site.address,
-                                line: unit.lines.line(at: site.address, from: function.start)
-                            )
-                        },
-                        references: (references[offset] ?? []).map { reference in
-                            `Object Code`.Reference(
-                                symbol: reference.symbol,
-                                address: reference.address,
-                                line: unit.lines.line(at: reference.address, from: function.start)
-                            )
-                        }
-                    )
-                )
-            }
+        functions.reserveCapacity(count)
+        for ((unit, owner), index) in zip(zip(units, owners), indices) {
+            functions.append(contentsOf: Self.functions(of: unit, owners: owner, indices: index, exported: exported))
         }
         self.init(functions: functions)
+    }
+
+    private static func owners(of names: [String]) -> [Int] {
+        var local: [String: Int] = [:]
+        for (offset, name) in names.enumerated() where local[name] == nil {
+            local[name] = offset
+        }
+        return names.enumerated().map { offset, name in Self.entry(of: name).flatMap { local[$0] } ?? offset }
+    }
+
+    private static func entry(of name: String) -> String? {
+        guard name.hasPrefix("$s") || name.hasPrefix("_$s") else { return nil }
+        if let resume = name.ranges(of: ".resume.").last, name[resume.upperBound...].allSatisfy(\.isNumber) {
+            return String(name[..<resume.lowerBound])
+        }
+        guard name.hasSuffix("_") else { return nil }
+        var rest = name.dropLast()
+        while rest.last?.isNumber == true { rest = rest.dropLast() }
+        guard rest.hasSuffix("TQ") || rest.hasSuffix("TY") else { return nil }
+        return String(rest.dropLast(2))
+    }
+
+    private static func functions(
+        of unit: `Object Code`.Unit,
+        owners: [Int],
+        indices: [Int],
+        exported: [String: Int]
+    ) -> [`Object Code`.Function] {
+        var local: [String: Int] = [:]
+        for (offset, function) in unit.functions.enumerated() where local[function.name] == nil {
+            local[function.name] = offset
+        }
+        let sites = Dictionary(grouping: unit.sites) { owners[$0.function] }
+        let pointers = Dictionary(grouping: unit.pointers) { owners[$0.function] }
+        let references = Dictionary(grouping: unit.references) { owners[$0.function] }
+        func line(_ address: UInt64, in part: Int) -> `Object Code`.Line? {
+            unit.lines.line(at: address, from: unit.functions[part].start)
+        }
+        return unit.functions.enumerated().compactMap { offset, function -> `Object Code`.Function? in
+            guard owners[offset] == offset else { return nil }
+            let own = `Object Code`.Call.Target.function(indices[offset])
+            var calls: [`Object Code`.Call] = []
+            calls.reserveCapacity(sites[offset]?.count ?? 0)
+            for site in sites[offset] ?? [] {
+                let (target, part) = Self.resolve(site.target, in: unit, owners: owners, indices: indices, local: local, exported: exported)
+                if part, target == own { continue }
+                calls.append(`Object Code`.Call(target: target, address: site.address, line: line(site.address, in: site.function)))
+            }
+            if calls.contains(where: { Self.isFrameAllocation($0.target) }) {
+                var called = Set(calls.map(\.target))
+                for pointer in pointers[offset] ?? [] {
+                    let site = `Object Code`.Unit.Site.symbol(name: pointer.symbol, isLocal: pointer.isLocal)
+                    let target = Self.resolve(site, in: unit, owners: owners, indices: indices, local: local, exported: exported).target
+                    guard target != own, called.insert(target).inserted else { continue }
+                    calls.append(`Object Code`.Call(target: target, address: pointer.address, line: line(pointer.address, in: pointer.function)))
+                }
+            }
+            return `Object Code`.Function(
+                name: function.name,
+                object: unit.object,
+                isExternal: function.isExternal,
+                calls: calls,
+                references: (references[offset] ?? []).map { reference in
+                    `Object Code`.Reference(
+                        symbol: reference.symbol,
+                        address: reference.address,
+                        line: line(reference.address, in: reference.function)
+                    )
+                }
+            )
+        }
+    }
+
+    private static func isFrameAllocation(_ target: `Object Code`.Call.Target) -> Bool {
+        guard case .external(let symbol) = target else { return false }
+        return symbol == "swift_task_alloc" || symbol == "_swift_task_alloc"
     }
 
     private static func resolve(
         _ site: `Object Code`.Unit.Site,
         in unit: `Object Code`.Unit,
-        base: Int,
+        owners: [Int],
+        indices: [Int],
         local: [String: Int],
         exported: [String: Int]
-    ) -> `Object Code`.Call.Target {
-        func function(_ offset: Int) -> `Object Code`.Call.Target { .function(base + offset) }
+    ) -> (target: `Object Code`.Call.Target, isPart: Bool) {
+        func function(_ offset: Int) -> (target: `Object Code`.Call.Target, isPart: Bool) {
+            (.function(indices[offset]), owners[offset] != offset)
+        }
         switch site {
         case .indirect:
-            return .indirect
+            return (.indirect, false)
 
         case .address(let address):
-            return unit.function(at: address).map(function) ?? .indirect
+            return unit.function(at: address).map(function) ?? (.indirect, false)
 
         case .symbol(let name, let isLocal):
             if isLocal, let offset = local[name] { return function(offset) }
-            if let index = exported[name] { return .function(index) }
-            return local[name].map(function) ?? .external(name)
+            if let index = exported[name] { return (.function(index), false) }
+            return local[name].map(function) ?? (.external(name), false)
         }
     }
 }

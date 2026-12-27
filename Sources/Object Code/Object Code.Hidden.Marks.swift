@@ -23,6 +23,7 @@ extension `Object Code`.Hidden.Marks {
 
     init(of function: `Object Code`.Function) {
         self = function.references.contains { `Object Code`.Hidden.isStorage($0.symbol) } ? Self(.global) : []
+        if case .source(let source) = `Object Code`.Hidden.callee(function.name) { formUnion(Self(source)) }
     }
 
     init(calling symbol: String) {

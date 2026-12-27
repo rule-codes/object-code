@@ -10,6 +10,7 @@ extension `Object Code` {
         let functions: [(name: String, isExternal: Bool, start: UInt64, end: UInt64)]
         let sites: [(function: Int, address: UInt64, target: Site)]
         let references: [(function: Int, address: UInt64, symbol: String)]
+        let pointers: [(function: Int, address: UInt64, symbol: String, isLocal: Bool)]
         let lines: Lines
     }
 }
@@ -37,7 +38,7 @@ extension `Object Code`.Unit {
 
     private init(object: String, machO file: Apple.MachO.File) throws(`Object Code`.Error) {
         guard let index = file.sections.firstIndex(where: { $0.name == "__text" && $0.segment == "__TEXT" }) else {
-            self.init(object: object, functions: [], sites: [], references: [], lines: `Object Code`.Lines([]))
+            self.init(object: object, functions: [], sites: [], references: [], pointers: [], lines: `Object Code`.Lines([]))
             return
         }
         let text = file.sections[index]
@@ -48,6 +49,7 @@ extension `Object Code`.Unit {
             functions: functions,
             sites: Self.sites(of: file, text: text, functions: functions),
             references: Self.references(of: file, text: text, functions: functions),
+            pointers: Self.pointers(of: file, text: text, functions: functions),
             lines: try Self.lines(
                 object: object,
                 line: dwarf("__debug_line"),
@@ -166,6 +168,27 @@ extension `Object Code`.Unit {
         return references.sorted { $0.address < $1.address }
     }
 
+    private static func pointers(
+        of file: Apple.MachO.File,
+        text: Apple.MachO.Section,
+        functions: [(name: String, isExternal: Bool, start: UInt64, end: UInt64)]
+    ) -> [(function: Int, address: UInt64, symbol: String, isLocal: Bool)] {
+        let pages: Set<UInt8> = [Apple.MachO.Relocation.Kind.page21, Apple.MachO.Relocation.Kind.gotLoadPage21]
+        var pointers: [(function: Int, address: UInt64, symbol: String, isLocal: Bool)] = []
+        for relocation in text.relocations where relocation.isExternal && pages.contains(relocation.type) {
+            guard let symbol = Self.symbol(relocation.symbol, in: file.symbols), let pointee = Self.pointee(of: symbol.name) else { continue }
+            let address = text.address &+ UInt64(relocation.address)
+            guard let function = function(in: functions, at: address) else { continue }
+            pointers.append((function, address, pointee, symbol.isDefined && !symbol.isExternal))
+        }
+        return pointers.sorted { $0.address < $1.address }
+    }
+
+    private static func pointee(of symbol: String) -> String? {
+        guard symbol.hasPrefix("$s") || symbol.hasPrefix("_$s"), symbol.hasSuffix("Tu") else { return nil }
+        return String(symbol.dropLast(2))
+    }
+
     private static func destination(of instruction: UInt32, at address: UInt64) -> UInt64 {
         address &+ UInt64(bitPattern: Int64(Int32(bitPattern: instruction << 6) >> 4))
     }
@@ -187,12 +210,31 @@ extension `Object Code`.Unit {
         let functions = Self.functions(of: file, bases: bases)
         var sites: [(function: Int, address: UInt64, target: Site)] = []
         var references: [(function: Int, address: UInt64, symbol: String)] = []
+        var pointers: [(function: Int, address: UInt64, symbol: String, isLocal: Bool)] = []
         for (index, section) in file.sections.enumerated() where section.isExecutable {
             guard let base = bases[index] else { continue }
             if arm {
-                Self.walkARM64(file, section: section, base: base, bases: bases, functions: functions, sites: &sites, references: &references)
+                Self.walkARM64(
+                    file,
+                    section: section,
+                    base: base,
+                    bases: bases,
+                    functions: functions,
+                    sites: &sites,
+                    references: &references,
+                    pointers: &pointers
+                )
             } else {
-                Self.walk(file, section: section, base: base, bases: bases, functions: functions, sites: &sites, references: &references)
+                Self.walk(
+                    file,
+                    section: section,
+                    base: base,
+                    bases: bases,
+                    functions: functions,
+                    sites: &sites,
+                    references: &references,
+                    pointers: &pointers
+                )
             }
         }
         func dwarf(_ name: String) -> [UInt8] {
@@ -204,6 +246,7 @@ extension `Object Code`.Unit {
             functions: functions,
             sites: sites.sorted { $0.address < $1.address },
             references: references.sorted { $0.address < $1.address },
+            pointers: pointers.sorted { $0.address < $1.address },
             lines: try Self.lines(
                 object: object,
                 line: dwarf(".debug_line"),
@@ -247,7 +290,8 @@ extension `Object Code`.Unit {
         bases: [Int: UInt64],
         functions: [(name: String, isExternal: Bool, start: UInt64, end: UInt64)],
         sites: inout [(function: Int, address: UInt64, target: Site)],
-        references: inout [(function: Int, address: UInt64, symbol: String)]
+        references: inout [(function: Int, address: UInt64, symbol: String)],
+        pointers: inout [(function: Int, address: UInt64, symbol: String, isLocal: Bool)]
     ) {
         let code = Array(file.contents(of: section))
         var relocations: [UInt64: TIS.ELF.Relocation] = [:]
@@ -282,10 +326,11 @@ extension `Object Code`.Unit {
             }
             for index in bytes.indices.dropFirst() {
                 let field = UInt64(truncatingIfNeeded: index)
-                guard field != call, let relocation = relocations[field], Self.data.contains(relocation.type),
-                    let symbol = Self.datum(of: relocation, in: file)
-                else { continue }
-                references.append((function, address, symbol))
+                guard field != call, let relocation = relocations[field], Self.data.contains(relocation.type) else { continue }
+                if let pointer = Self.pointer(of: relocation, in: file) {
+                    pointers.append((function, address, pointer.symbol, pointer.isLocal))
+                }
+                if let symbol = Self.datum(of: relocation, in: file) { references.append((function, address, symbol)) }
             }
         }
     }
@@ -316,13 +361,34 @@ extension `Object Code`.Unit {
         guard let symbol = symbol(relocation.symbol, in: file.symbols) else { return nil }
         guard symbol.isDefined else { return symbol.name }
         guard let section = section(of: symbol, in: file), section.isWritable, !section.name.hasPrefix(".data.rel.ro") else { return nil }
-        guard symbol.isSection else { return symbol.name }
+        return Self.referent(of: relocation, symbol: symbol, in: file, arm: arm)?.name
+    }
+
+    private static func pointer(
+        of relocation: TIS.ELF.Relocation,
+        in file: TIS.ELF.File,
+        arm: Bool = false
+    ) -> (symbol: String, isLocal: Bool)? {
+        guard let symbol = symbol(relocation.symbol, in: file.symbols),
+            let referent = Self.referent(of: relocation, symbol: symbol, in: file, arm: arm),
+            let pointee = Self.pointee(of: referent.name)
+        else { return nil }
+        return (pointee, referent.isDefined && !referent.isExternal)
+    }
+
+    private static func referent(
+        of relocation: TIS.ELF.Relocation,
+        symbol: TIS.ELF.Symbol,
+        in file: TIS.ELF.File,
+        arm: Bool
+    ) -> TIS.ELF.Symbol? {
+        guard symbol.isSection else { return symbol }
         let pcRelative =
             !arm && relocation.type != TIS.ELF.Relocation.AMD64.absolute64
             && relocation.type != TIS.ELF.Relocation.AMD64.absolute32
             && relocation.type != TIS.ELF.Relocation.AMD64.signed32
         let at = UInt64(bitPattern: relocation.addend &+ (pcRelative ? 4 : 0))
-        return file.symbols.first { $0.section == symbol.section && !$0.isSection && $0.value <= at && at < $0.value &+ max($0.size, 1) }?.name
+        return file.symbols.first { $0.section == symbol.section && !$0.isSection && $0.value <= at && at < $0.value &+ max($0.size, 1) }
     }
 
     private static func walkARM64(
@@ -332,7 +398,8 @@ extension `Object Code`.Unit {
         bases: [Int: UInt64],
         functions: [(name: String, isExternal: Bool, start: UInt64, end: UInt64)],
         sites: inout [(function: Int, address: UInt64, target: Site)],
-        references: inout [(function: Int, address: UInt64, symbol: String)]
+        references: inout [(function: Int, address: UInt64, symbol: String)],
+        pointers: inout [(function: Int, address: UInt64, symbol: String, isLocal: Bool)]
     ) {
         let code = Array(file.contents(of: section))
         var relocations: [UInt64: TIS.ELF.Relocation] = [:]
@@ -350,6 +417,9 @@ extension `Object Code`.Unit {
                     }
 
                 case TIS.ELF.Relocation.AArch64.page21, TIS.ELF.Relocation.AArch64.gotPage21:
+                    if let pointer = Self.pointer(of: relocation, in: file, arm: true) {
+                        pointers.append((function, address, pointer.symbol, pointer.isLocal))
+                    }
                     if let symbol = Self.datum(of: relocation, in: file, arm: true) {
                         references.append((function, address, symbol))
                     }

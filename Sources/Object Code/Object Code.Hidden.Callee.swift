@@ -50,6 +50,8 @@ extension `Object Code`.Hidden {
             "$ss15SuspendingClockV5sleep5until9toleranceyAB7InstantV_s8DurationVSgtYaKF",
             "$sScTss5NeverORszABRs_rlE5sleep11nanosecondsys6UInt64V_tYaKFZ",
             "$sScTss5NeverORszABRs_rlE5sleepyys6UInt64VYaFZ",
+            "$ss5ClockPsE5sleep3for9tolerancey8DurationQz_AGSgtYaKFs010ContinuousA0V_Tg5",
+            "$ss5ClockPsE5sleep3for9tolerancey8DurationQz_AGSgtYaKFs010SuspendingA0V_Tg5",
         ] { table[name] = .clock }
         for name in [
             "swift_stdlib_random", "arc4random", "arc4random_buf", "arc4random_uniform", "getentropy", "getrandom",
