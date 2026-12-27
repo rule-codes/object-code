@@ -1,6 +1,10 @@
 extension `Object Code` {
     internal struct Location: Hashable {
         let index: Int
+
+        private init(index: Int) {
+            self.index = index
+        }
     }
 }
 
@@ -11,7 +15,9 @@ extension `Object Code`.Location {
     static let other = Self(index: 99)
     static let left = Self(index: 100)
     static let right = Self(index: 101)
-    static let count = 102
+    static let all = (0..<102).map(Self.init(index:))
 
-    static func general(_ index: Int) -> Self { Self(index: index) }
+    static func general(_ register: Int) -> Self { Self(index: register & 31) }
+    static func low(_ register: Int) -> Self { Self(index: 32 &+ (register & 31)) }
+    static func high(_ register: Int) -> Self { Self(index: 64 &+ (register & 31)) }
 }

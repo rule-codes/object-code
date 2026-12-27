@@ -7,7 +7,7 @@ extension `Object Code`.Location {
 
 extension `Object Code`.Location.Lanes {
     init(register: Int) {
-        self.init(low: `Object Code`.Location(index: 32 &+ register), high: `Object Code`.Location(index: 64 &+ register))
+        self.init(low: .low(register), high: .high(register))
     }
 
     var all: [`Object Code`.Location] { [low, high] }

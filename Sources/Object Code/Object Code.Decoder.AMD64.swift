@@ -21,14 +21,15 @@ extension `Object Code`.Decoder {
 
 extension `Object Code`.Decoder.AMD64 {
     static func instruction(
-        _ code: [UInt8],
-        at offset: Int,
-        address: UInt64,
+        taking rest: inout ArraySlice<UInt8>,
+        of code: [UInt8],
+        at address: UInt64,
         relocation: (UInt64) -> `Object Code`.Image.Relocation?
     ) -> `Object Code`.Instruction? {
-        guard let instruction = Intel.SDM.Instruction(decoding: code, at: Ordinal(UInt(bitPattern: offset))) else { return nil }
-        let bytes = code.dropFirst(offset).prefix(max(1, Int(bitPattern: instruction.length)))
-        let origin = address &- UInt64(truncatingIfNeeded: offset)
+        guard let instruction = Intel.SDM.Instruction(decoding: code, at: Ordinal(UInt(bitPattern: rest.startIndex))) else { return nil }
+        let bytes = rest.prefix(max(1, Int(bitPattern: instruction.length)))
+        let origin = address &- UInt64(truncatingIfNeeded: rest.startIndex)
+        rest = rest.dropFirst(bytes.count)
         let held = bytes.indices.dropFirst().compactMap { position -> (field: UInt64, relocation: `Object Code`.Image.Relocation)? in
             let field = origin &+ UInt64(truncatingIfNeeded: position)
             return relocation(field).map { (field, $0) }

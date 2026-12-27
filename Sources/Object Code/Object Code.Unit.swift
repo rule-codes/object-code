@@ -69,13 +69,24 @@ extension `Object Code`.Unit {
         Self.function(in: functions, at: address)
     }
 
+    func function(covering address: UInt64) -> (name: String, isExternal: Bool, start: UInt64, end: UInt64)? {
+        Self.covering(address, in: functions)?.function
+    }
+
     static func function(
         in functions: [(name: String, isExternal: Bool, start: UInt64, end: UInt64)],
         at address: UInt64
     ) -> Int? {
+        covering(address, in: functions)?.index
+    }
+
+    private static func covering(
+        _ address: UInt64,
+        in functions: [(name: String, isExternal: Bool, start: UInt64, end: UInt64)]
+    ) -> (index: Int, function: (name: String, isExternal: Bool, start: UInt64, end: UInt64))? {
         let index = functions.index(partitioning: { $0.start > address }) &- 1
         guard let function = functions.element(at: index), address < function.end else { return nil }
-        return index
+        return (index, function)
     }
 
     private static func functions(
@@ -378,7 +389,7 @@ extension `Object Code`.Unit {
             }
             let width = isLong ? 8 : 4
             let offset: UInt64 = relocation.offset
-            let field = bytes.indices.dropFirst(Int(clamping: offset)).prefix(width)
+            let field = bytes.indices.dropFirst(max(0, Int(clamping: offset))).prefix(width)
             guard field.count == width else { continue }
             for index in field {
                 bytes[index] = UInt8(truncatingIfNeeded: value)

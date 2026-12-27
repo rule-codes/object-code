@@ -184,4 +184,48 @@ struct `Object Code.Flow Tests` {
         let lines = [F.Line(bytes: [0xB8, 5, 0, 0, 0], mark: "mark-word %rdx"), F.Line(bytes: [0x84, 0xC0]), F.Line(bytes: [0xC3])]
         #expect(try F.verdict(machine: 62, [("root", lines)]).isClean)
     }
+
+    @Test(arguments: `Object Code.Flow Fixture`.lines(`Object Code.Flow Fixture`.verdictsARM64))
+    func `each arm64 function gives the verdict its name states`(expected: String) throws {
+        let name = String(expected.prefix { $0 != ":" })
+        #expect(try Self.arm64.get()[name] == expected)
+    }
+
+    @Test(arguments: `Object Code.Flow Fixture`.lines(`Object Code.Flow Fixture`.verdictsAMD64))
+    func `each x86-64 function gives the verdict its name states`(expected: String) throws {
+        let name = String(expected.prefix { $0 != ":" })
+        #expect(try Self.amd64.get()[name] == expected)
+    }
+
+    static let arm64 = Result { try `Object Code.Flow Fixture`.summaries(of: `Object Code.Flow Fixture`.objectARM64) }
+    static let amd64 = Result { try `Object Code.Flow Fixture`.summaries(of: `Object Code.Flow Fixture`.objectAMD64) }
+
+    static let steps: [`Object Code.Program Fixture`.Line] = [
+        `Object Code.Program Fixture`.a(0xD503_201F, mark: "mark-word x1"), `Object Code.Program Fixture`.a(0x9400_0000, names: "f"), ret,
+    ]
+
+    @Test(arguments: [
+        (1, ["root depth?"]), (2, ["root depth?", "root depth?"]), (5, ["f branch", "root depth?"]), (6, ["f branch"]),
+    ])
+    func `a function that takes more steps than allowed is unknown`(steps: Int, findings: [String]) throws {
+        typealias F = `Object Code.Program Fixture`
+        let object = F.object([("root", Self.steps), ("f", [F.a(0xB500_0021), Self.ret])])
+        let verdicts = try `Object Code`.Secret.verdicts(reading: [(label: "f.o", bytes: object)], steps: steps)
+        #expect(verdicts.first?.findings.map { "\($0.function) \(`Object Code.Flow Fixture`.name(of: $0.kind))" } == findings)
+    }
+
+    @Test
+    func `a function outside every section is unknown`() throws {
+        typealias F = `Object Code.MachO Fixture`
+        let mark = [UInt8](repeating: 0, count: 8) + Array("mark-word x1".utf8) + [0]
+        let object = F.object(
+            [
+                .init(address: 0x1000, bytes: F.words(0xD65F_03C0)),
+                .init(name: "__rule_secret", segment: "__DWARF", bytes: mark, relocations: [(0, 0, 0, true)]),
+            ],
+            symbols: [.init(name: "_f", section: 1, value: 0x800)]
+        )
+        let verdict = try #require(try `Object Code`.Secret.verdicts(reading: [(label: "f.o", bytes: object)]).first)
+        #expect(verdict.findings.map(\.kind) == [.unknown(.instruction)])
+    }
 }

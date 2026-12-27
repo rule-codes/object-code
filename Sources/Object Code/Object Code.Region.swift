@@ -20,9 +20,9 @@ extension `Object Code`.Region {
     static let frame = Self(.frame)
     static let emptyArray = Self(.symbol("_swiftEmptyArrayStorage"))
 
-    static func entry(_ register: Int) -> Self { Self(.entry(register)) }
-    static func allocation(_ path: [UInt64]) -> Self { Self(.allocation(path)) }
-    static func section(_ image: Int, _ section: Int) -> Self { Self(.section(image, section)) }
+    static func entry(_ location: `Object Code`.Location) -> Self { Self(.entry(location)) }
+    static func allocation(_ site: UInt64, from caller: UInt64? = nil) -> Self { Self(.allocation(site, from: caller)) }
+    static func section(_ image: Int, at start: UInt64?) -> Self { Self(.section(image, at: start)) }
     static func symbol(_ name: String) -> Self { Self(.symbol(name)) }
 
     var isAllocation: Bool { if case .allocation = kind { true } else { false } }
@@ -45,10 +45,7 @@ extension `Object Code`.Region {
         }
     }
 
-    func loaded(at offset: Int64) -> Self { kind.depth >= 2 ? self : Self(.loaded(self, offset)) }
+    var isDeepest: Bool { kind.depth == 2 }
 
-    func called(from address: UInt64) -> Self {
-        guard case .allocation(let path) = kind, let site = path.last else { return self }
-        return .allocation([address, site])
-    }
+    func loaded(at offset: Int64) -> Self { isDeepest ? self : Self(.loaded(self, offset)) }
 }

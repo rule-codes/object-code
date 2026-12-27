@@ -23,10 +23,10 @@ extension `Object Code`.Image {
         }
     }
 
-    func section(at address: UInt64) -> Int? {
+    func section(at address: UInt64) -> Section? {
         let index = sections.index(partitioning: { $0.start > address }) &- 1
         guard let section = sections.element(at: index), address < section.end else { return nil }
-        return index
+        return section
     }
 
     private static func marks(_ bytes: [UInt8], at address: (Int) -> UInt64?) -> [UInt64: [`Object Code`.Secret.Mark]] {

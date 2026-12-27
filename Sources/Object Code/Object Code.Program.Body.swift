@@ -1,7 +1,8 @@
 extension `Object Code`.Program {
     internal struct Body {
+        let function: (name: String, isExternal: Bool, start: UInt64, end: UInt64)
         let instructions: [`Object Code`.Instruction]
-        let positions: [UInt64: Int]
+        let tails: [UInt64: ArraySlice<`Object Code`.Instruction>]
         let leaders: Set<UInt64>
         let isComplete: Bool
         let limits: [Int64]
@@ -9,30 +10,14 @@ extension `Object Code`.Program {
 }
 
 extension `Object Code`.Program.Body {
-    init(
-        _ function: (name: String, isExternal: Bool, start: UInt64, end: UInt64),
-        in image: `Object Code`.Image,
-        section: `Object Code`.Image.Section
-    ) {
+    init(_ function: (name: String, isExternal: Bool, start: UInt64, end: UInt64), in image: `Object Code`.Image) {
         var instructions: [`Object Code`.Instruction] = []
         var leaders: Set<UInt64> = [function.start]
         var at = function.start
-        var isComplete = true
-        let end = min(function.end, section.start &+ UInt64(section.bytes.count))
-        while at < end {
-            let offset = Int(at &- section.start)
-            let decoded: `Object Code`.Instruction?
-            if image.isARM {
-                guard offset + 4 <= section.bytes.count else { break }
-                let word = section.bytes[offset..<(offset + 4)].reversed().reduce(UInt32(0)) { $0 << 8 | UInt32($1) }
-                decoded = `Object Code`.Decoder.ARM.instruction(word, at: at, relocation: image.relocations[at])
-            } else {
-                decoded = `Object Code`.Decoder.AMD64.instruction(section.bytes, at: offset, address: at) { image.relocations[$0] }
-            }
-            guard let instruction = decoded else {
-                isComplete = false
-                break
-            }
+        let section = image.section(at: function.start)
+        let code = section?.bytes ?? []
+        var rest = code.dropFirst(max(0, Int(truncatingIfNeeded: at &- (section?.start ?? at))))
+        while at < function.end, let instruction = Self.instruction(taking: &rest, of: code, at: at, in: image) {
             switch instruction.control {
             case .jump(let target), .branch(let target, _, _):
                 if case .address(let address) = target { leaders.insert(address) }
@@ -44,40 +29,59 @@ extension `Object Code`.Program.Body {
             instructions.append(instruction)
             at = instruction.next
         }
+        var tails: [UInt64: ArraySlice<`Object Code`.Instruction>] = [:]
+        var tail = instructions[...]
+        while let first = tail.first {
+            tails[first.address] = tail
+            tail = tail.dropFirst()
+        }
         self.init(
+            function: function,
             instructions: instructions,
-            positions: Dictionary(uniqueKeysWithValues: instructions.enumerated().map { ($1.address, $0) }),
+            tails: tails,
             leaders: leaders,
-            isComplete: isComplete,
+            isComplete: at >= function.end,
             limits: Set(
                 instructions.lazy.flatMap(\.effects).compactMap { effect in
-                    if case .compare(_, let limit) = effect, limit > 0, limit <= `Object Code`.Bound.largest { limit } else { nil }
+                    if case .compare(_, let limit) = effect { limit } else { nil }
                 }
             ).sorted()
         )
     }
 
-    func isGuard(_ address: UInt64?) -> Bool {
-        guard let address, let position = positions[address] else { return false }
-        for instruction in instructions[position...] {
-            switch instruction.control {
-            case .next: continue
-            case .call(.symbol(let name, _)): return name.hasSuffix("__stack_chk_fail")
-            default: return false
-            }
+    private static func instruction(
+        taking rest: inout ArraySlice<UInt8>,
+        of code: [UInt8],
+        at address: UInt64,
+        in image: `Object Code`.Image
+    ) -> `Object Code`.Instruction? {
+        guard image.isARM else {
+            return `Object Code`.Decoder.AMD64.instruction(taking: &rest, of: code, at: address) { image.relocations[$0] }
         }
-        return false
+        let bytes = rest.prefix(4)
+        guard bytes.count == 4 else { return nil }
+        rest = rest.dropFirst(4)
+        let word = bytes.reversed().reduce(UInt32(0)) { $0 << 8 | UInt32($1) }
+        return `Object Code`.Decoder.ARM.instruction(word, at: address, relocation: image.relocations[address])
+    }
+
+    func inside(_ target: `Object Code`.Target) -> UInt64? {
+        if case .address(let address) = target, tails[address] != nil { address } else { nil }
+    }
+
+    func isGuard(_ address: UInt64?) -> Bool {
+        let end = address.flatMap { tails[$0] }?.first { $0.control != .next }
+        return if case .call(.symbol(let name, _))? = end?.control { name.hasSuffix("__stack_chk_fail") } else { false }
     }
 
     func endsInTrap(from address: UInt64) -> Bool {
-        guard var position = positions[address] else { return false }
-        while position < instructions.count {
-            switch instructions[position].control {
-            case .trap: return true
-            case .next, .call: position += 1
-            default: return false
+        guard let tail = tails[address] else { return false }
+        let end = tail.first { instruction in
+            switch instruction.control {
+            case .next, .call: false
+            default: true
             }
         }
-        return true
+        return (end?.control ?? .trap) == .trap
     }
 }

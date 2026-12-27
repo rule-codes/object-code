@@ -17,8 +17,6 @@ extension `Object Code`.Value {
 
     var isGlobal: Bool { places.count == 1 && places[0].isExact && places[0].region.isGlobal }
 
-    var isPlain: Bool { !isSecret && !isLost && places.isEmpty }
-
     func secret(_ isSecret: Bool) -> Self {
         var value = self
         value.isSecret = value.isSecret || isSecret

@@ -16,17 +16,16 @@ extension `Object Code`.Flow.Passed {
         var pending: [(region: `Object Code`.Region, places: [`Object Code`.Place])] = []
         for location in arguments {
             let value = caller[location]
-            state[location] = Self.named(value, .entry(location.index))
-            if !value.isGlobal, !value.places.isEmpty { pending.append((.entry(location.index), value.places)) }
+            state[location] = Self.named(value, .entry(location))
+            if !value.isGlobal, !value.places.isEmpty { pending.append((.entry(location), value.places)) }
         }
-        if let stack, demanded.ranges[.frame] != nil {
+        if let stack, demanded.spans[.frame] != nil {
             pending.append((.frame, [`Object Code`.Place(region: .frame, offset: stack, isExact: true)]))
         }
-        state[error] = `Object Code`.Value(`Object Code`.Place(region: .entry(error.index), offset: 0, isExact: true))
-        var seen: Set<`Object Code`.Region> = []
+        state[error] = `Object Code`.Value(`Object Code`.Place(region: .entry(error), offset: 0, isExact: true))
+        var seen: [`Object Code`.Region: Set<`Object Code`.Place>] = [:]
         while let (region, places) = pending.popLast() {
-            guard seen.insert(region).inserted else { continue }
-            pending += pass(places, as: region, demanded: demanded)
+            pending += pass(places.filter { seen[region, default: []].insert($0).inserted }, as: region, demanded: demanded)
         }
         for (region, content) in caller.memory where region.isGlobal && content.isSecret {
             var copy = content
@@ -50,35 +49,31 @@ extension `Object Code`.Flow.Passed {
         as region: `Object Code`.Region,
         demanded: `Object Code`.Flow.Demand
     ) -> [(region: `Object Code`.Region, places: [`Object Code`.Place])] {
-        var copy = `Object Code`.Content()
+        var copy = state.memory[region] ?? `Object Code`.Content()
         var further: [(region: `Object Code`.Region, places: [`Object Code`.Place])] = []
         func passed(_ value: `Object Code`.Value, at offset: Int64) -> `Object Code`.Value {
             let below = region.loaded(at: offset)
-            guard below != region else { return `Object Code`.Value(isSecret: value.isSecret) }
             if !value.places.isEmpty, !value.isGlobal { further.append((below, value.places)) }
             return Self.named(value, below)
         }
         for place in places {
-            for range in demanded.ranges[region] ?? [] {
-                var held = place.moved(by: range.lowerBound)
-                held.isExact = place.isExact && range.upperBound != `Object Code`.Flow.Demand.end
-                demands.append((held, range.upperBound - range.lowerBound))
-            }
+            for span in demanded.spans[region] ?? [] { demands.append((place.moved(by: span.from), span.width)) }
             guard let content = caller.memory[place.region], region == .frame || interesting.contains(place.region) else { continue }
             for (offset, value) in content.cells where matters(value, in: region) {
-                guard !place.isExact || demanded.contains(region, offset - place.offset & ~7) else { continue }
                 if place.isExact {
-                    let at = offset - place.offset & ~7
+                    let at = offset &- place.offset & ~7
+                    guard demanded.contains(region, at) else { continue }
                     let value = passed(value, at: at)
                     copy.cells[at] = copy.cells[at]?.joined(value) ?? value
                 } else {
-                    guard offset > place.offset - 8, offset < place.until else { continue }
-                    copy.spread(passed(value, at: `Object Code`.Place.lowest), from: 0)
+                    let first = max(offset &- place.until &+ 1, place.first &- place.offset)
+                    guard let from = demanded.first(region, from: first, through: offset &- place.offset &+ 7) else { continue }
+                    copy.spread(passed(value, at: `Object Code`.Place.lowest), from: from)
                 }
             }
             if let rest = content.rest, matters(rest, in: region) {
-                let from = place.isExact ? max(content.from - place.offset, `Object Code`.Place.lowest) : 0
-                guard demanded.reaches(region, from: from) else { continue }
+                let first = place.isExact ? content.from &- place.offset : max(content.from &- place.until &+ 1, place.first &- place.offset)
+                guard let from = demanded.first(region, from: first, through: .max) else { continue }
                 copy.spread(passed(rest, at: `Object Code`.Place.lowest), from: from)
             }
         }
@@ -90,37 +85,48 @@ extension `Object Code`.Flow.Passed {
 extension `Object Code`.Flow.Passed {
     private func original(_ place: `Object Code`.Place, from address: UInt64) -> [`Object Code`.Place] {
         func moved(_ held: `Object Code`.Place) -> `Object Code`.Place {
-            var copy = held.moved(by: place.offset)
-            copy.isExact = held.isExact && place.isExact
-            copy.reach = copy.isExact ? nil : `Object Code`.Bound.sum(held.isExact ? 1 : held.reach, place.isExact ? 1 : place.reach)
-            return copy
+            let copy = held.moved(by: place.offset)
+            return place.isExact ? copy : copy.moved(within: place.reach)
         }
         switch place.region.kind {
         case .frame: return []
-        case .entry(let index): return caller.registers[index].places.map(moved)
+        case .entry(let location): return caller[location].places.map(moved)
 
-        case .allocation:
+        case .allocation(let site, _):
             var copy = place
-            copy.region = place.region.called(from: address)
+            copy.region = .allocation(site, from: address)
             return [copy]
 
         case .section, .symbol: return [place]
 
         case .loaded(let parent, let offset):
-            let isExact = offset != `Object Code`.Place.lowest
-            let parents: [`Object Code`.Place]
-            if parent == .frame {
-                parents = stack.map { [`Object Code`.Place(region: .frame, offset: $0 + (isExact ? offset : 0), isExact: isExact)] } ?? []
-            } else {
-                parents = original(`Object Code`.Place(region: parent, offset: isExact ? offset : 0, isExact: isExact), from: address)
-            }
-            return parents.flatMap { caller.read($0, width: 8).places.map(moved) }
+            let places = words(at: offset, of: parent, from: address).flatMap { caller.read($0, width: 8).places }
+            return places.map(moved) + (place.region.isDeepest ? further(from: places) : [])
         }
+    }
+
+    private func further(from places: [`Object Code`.Place]) -> [`Object Code`.Place] {
+        let regions = Set(places.map(\.region))
+        return caller.reach(`Object Code`.Value(places: places)).places.filter { !regions.contains($0.region) }
+    }
+
+    private func words(at offset: Int64, of parent: `Object Code`.Region, from address: UInt64) -> [`Object Code`.Place] {
+        let isExact = offset != `Object Code`.Place.lowest
+        guard parent == .frame else {
+            return original(`Object Code`.Place(region: parent, offset: isExact ? offset : 0, isExact: isExact), from: address)
+        }
+        return [stack].compactMap(\.self).map { `Object Code`.Place(region: .frame, offset: $0 &+ (isExact ? offset : 0), isExact: isExact) }
+    }
+
+    private func isKept(_ place: `Object Code`.Place, from address: UInt64) -> Bool {
+        guard case .loaded(let parent, let offset) = place.region.kind, state.memory[parent]?.holds(offset) != true else { return false }
+        return words(at: offset, of: parent, from: address).contains { caller.read($0, width: 8).isSecret }
     }
 
     func returned(_ value: `Object Code`.Value, from address: UInt64) -> `Object Code`.Value {
         var copy = `Object Code`.Value(isSecret: value.isSecret, isLost: value.isLost, constant: value.constant, limit: value.limit)
         for place in value.places {
+            if isKept(place, from: address) { copy.isSecret = true }
             for held in original(place, from: address) { copy.insert(held) }
         }
         return copy
@@ -139,29 +145,23 @@ extension `Object Code`.Flow.Passed {
         for target in targets {
             var merged = state.memory[target.region] ?? `Object Code`.Content()
             for (offset, value) in cells {
-                guard target.isExact else {
-                    merged.spread(value, over: target.moved(by: offset), width: 8, in: target.region)
+                let moved = target.moved(by: offset)
+                guard moved.isExact else {
+                    merged.spread(value, over: moved, width: 8, in: target.region)
                     continue
                 }
-                let place = (target.offset + offset) & ~7
+                let place = moved.offset & ~7
                 merged.cells[place] = isReplaced ? value : merged.cells[place]?.joined(value) ?? value
             }
             if let rest {
-                let from = max(content.from + target.offset, `Object Code`.Place.lowest)
-                if isReplaced, target.isExact, from <= merged.from {
-                    merged.rest = value(rest, keeping: merged.rest)
-                    merged.from = from
+                let from = content.from &+ target.offset
+                if isReplaced, target.isExact, from <= merged.from, self.state.memory[region]?.rest != nil, let held = merged.rest {
+                    merged.replace(held, by: rest, from: from)
                 } else {
                     merged.spread(rest, from: from)
                 }
             }
             state.memory[target.region] = merged
         }
-    }
-
-    private func value(_ rest: `Object Code`.Value, keeping held: `Object Code`.Value?) -> `Object Code`.Value {
-        var value = held?.joined(rest) ?? rest
-        value.isSecret = rest.isSecret
-        return value
     }
 }

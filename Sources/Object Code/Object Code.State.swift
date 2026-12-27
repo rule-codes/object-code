@@ -1,11 +1,13 @@
 extension `Object Code` {
     internal struct State: Sendable, Hashable {
-        var registers = [Value](repeating: .open, count: Location.count)
+        private(set) var registers = Self.open
         var memory: [Region: Content] = [:]
     }
 }
 
 extension `Object Code`.State {
+    private static let open = `Object Code`.Location.all.map { _ in `Object Code`.Value.open }
+
     subscript(location: `Object Code`.Location) -> `Object Code`.Value {
         get { registers[location.index] }
         set { if location != .zero { registers[location.index] = newValue } }
@@ -13,14 +15,21 @@ extension `Object Code`.State {
 
     mutating func join(_ other: Self, limits: [Int64] = []) -> Bool {
         guard self != other else { return false }
-        let before = self
-        for index in registers.indices where registers[index] != other.registers[index] {
-            registers[index] = registers[index].joined(other.registers[index], limits: limits)
+        var isChanged = false
+        for (location, value) in zip(`Object Code`.Location.all, other.registers) where self[location] != value {
+            let joined = self[location].joined(value, limits: limits)
+            if joined != self[location] { isChanged = true }
+            self[location] = joined
         }
-        for (region, content) in other.memory {
-            memory[region] = (memory[region] ?? `Object Code`.Content()).joined(content, in: region)
+        func join(_ content: `Object Code`.Content, in region: `Object Code`.Region) {
+            let joined = (memory[region] ?? `Object Code`.Content()).joined(content, in: region)
+            guard joined != memory[region] else { return }
+            memory[region] = joined
+            isChanged = true
         }
-        return self != before
+        for region in memory.keys where !region.isOwn && other.memory[region] == nil { join(`Object Code`.Content(), in: region) }
+        for (region, content) in other.memory { join(content, in: region) }
+        return isChanged
     }
 }
 
@@ -42,8 +51,7 @@ extension `Object Code`.State {
     static func offset(_ value: `Object Code`.Value, by distance: Int64) -> `Object Code`.Value {
         var value = value
         value.constant = value.constant.map { $0 &+ distance }
-        value.limit = value.limit.map { max($0 + max(distance, 0), 1) }
-        if let limit = value.limit, limit > `Object Code`.Bound.largest { value.limit = nil }
+        value.limit = `Object Code`.Bound.moved(value.limit, by: distance)
         value.places = value.places.map { $0.moved(by: distance) }
         return value
     }
@@ -89,8 +97,8 @@ extension `Object Code`.State {
         let isWhole = width == 8 && place.offset & 7 == 0
         guard place.isExact else {
             var value = `Object Code`.Content.absent(place.region, `Object Code`.Place.lowest) ?? .open
-            if let rest = content.rest, content.from < place.until + Int64(width) { value = value.joined(rest) }
-            for (offset, cell) in content.cells where offset > place.offset - 8 && offset < place.until + Int64(width) - 1 {
+            if let rest = content.rest, content.from < place.until &+ Int64(width) { value = value.joined(rest) }
+            for (offset, cell) in content.cells where offset > place.offset &- 8 && offset < place.until &+ Int64(width) &- 1 {
                 value = value.joined(cell)
             }
             return isWhole ? value : `Object Code`.Value(isSecret: value.isSecret)
@@ -99,9 +107,9 @@ extension `Object Code`.State {
         var value = content.cells[first] ?? `Object Code`.Content.absent(place.region, first) ?? .open
         if let rest = content.covers(first) ?? content.covers(place.offset) { value = value.joined(rest) }
         guard !isWhole else { return value }
-        let last = (place.offset + Int64(width) - 1) & ~7
+        let last = (place.offset &+ Int64(width) &- 1) & ~7
         let isSecret = value.isSecret || content.cells[last]?.isSecret == true || content.covers(last)?.isSecret == true
-        return `Object Code`.Value(isSecret: isSecret, constant: first == last && place.offset == first ? value.constant : nil)
+        return `Object Code`.Value(isSecret: isSecret, constant: place.offset == first ? value.constant : nil)
     }
 
     mutating func write(_ value: `Object Code`.Value, to place: `Object Code`.Place, width: Int, isAlone: Bool) {
@@ -117,7 +125,7 @@ extension `Object Code`.State {
             content.cells[first] = value
             return
         }
-        for offset in Set([first, (place.offset + Int64(width) - 1) & ~7]) {
+        for offset in Set([first, (place.offset &+ Int64(width) &- 1) & ~7]) {
             let held = content.cells[offset]
             if width == 8, first == place.offset, isAlone, place.region.isAllocation {
                 content.cells[offset] = held?.joined(value) ?? value
@@ -188,8 +196,7 @@ extension `Object Code`.State {
         }
         var seen: Set<`Object Code`.Region> = [.frame]
         while let region = pending.popLast() {
-            guard seen.insert(region).inserted, var content = memory[region] else { continue }
-            content.cells = content.cells.filter { !$0.value.isPlain || !region.isAllocation }
+            guard seen.insert(region).inserted, let content = memory[region] else { continue }
             state.memory[region] = content
             pending += content.cells.values.flatMap { $0.places.map(\.region) } + (content.rest?.places.map(\.region) ?? [])
         }

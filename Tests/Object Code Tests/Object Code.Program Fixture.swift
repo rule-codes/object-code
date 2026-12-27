@@ -15,6 +15,13 @@ extension `Object Code.Program Fixture` {
     }
 
     static func verdict(machine: UInt64 = 183, _ functions: [(name: String, lines: [Line])]) throws -> `Object Code`.Secret.Verdict {
+        let object = object(machine: machine, functions)
+        let verdicts = try `Object Code`.Secret.verdicts(reading: [(label: "f.o", bytes: object)])
+        let root = try #require(functions.first?.name)
+        return try #require(verdicts.first { $0.function == root })
+    }
+
+    static func object(machine: UInt64 = 183, _ functions: [(name: String, lines: [Line])]) -> [UInt8] {
         var symbols: [`Object Code.Graph ELF Tests`.Symbol] = []
         var externals: [String] = []
         var text: [UInt8] = []
@@ -43,7 +50,7 @@ extension `Object Code.Program Fixture` {
             }
             symbols.append(.init(name: function.name, info: 0x12, section: 1, value: UInt64(start), size: UInt64(text.count - start)))
         }
-        let object = `Object Code.Graph ELF Tests`.object(
+        return `Object Code.Graph ELF Tests`.object(
             machine: machine,
             sections: [
                 .init(name: ".text", flags: 6, bytes: text, relocations: calls),
@@ -51,8 +58,5 @@ extension `Object Code.Program Fixture` {
             ],
             symbols: symbols + externals.map { .init(name: $0, info: 0x10, section: 0) }
         )
-        let verdicts = try `Object Code`.Secret.verdicts(reading: [(label: "f.o", bytes: object)])
-        let root = try #require(functions.first?.name)
-        return try #require(verdicts.first { $0.function == root })
     }
 }

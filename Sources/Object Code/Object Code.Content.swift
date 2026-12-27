@@ -2,7 +2,7 @@ extension `Object Code` {
     internal struct Content: Sendable, Hashable {
         var cells: [Int64: Value] = [:]
         var rest: Value?
-        var from: Int64 = 0
+        private(set) var from: Int64 = 0
     }
 }
 
@@ -10,17 +10,27 @@ extension `Object Code`.Content {
     var isSecret: Bool { rest?.isSecret == true || cells.values.contains(where: \.isSecret) }
 
     mutating func spread(_ value: `Object Code`.Value, from offset: Int64) {
-        from = rest == nil ? offset : min(from, offset)
+        let start = min(max(offset, `Object Code`.Place.lowest), `Object Code`.Place.end)
+        from = rest == nil ? start : min(from, start)
         rest = rest?.joined(value) ?? value
     }
 
     mutating func spread(_ value: `Object Code`.Value, over place: `Object Code`.Place, width: Int, in region: `Object Code`.Region) {
         guard let reach = place.reach, reach <= (region.isAllocation ? 64 : 1024) else { return spread(value, from: place.offset) }
         let narrow = width == 8 ? value : `Object Code`.Value(isSecret: value.isSecret)
-        for offset in stride(from: place.offset & ~7, to: place.until + Int64(width) - 1, by: 8) {
+        for offset in stride(from: place.offset & ~7, to: place.until &+ Int64(width) &- 1, by: 8) {
             cells[offset] = (cells[offset] ?? Self.absent(region, offset) ?? .open).joined(narrow)
         }
     }
+
+    mutating func replace(_ held: `Object Code`.Value, by value: `Object Code`.Value, from offset: Int64) {
+        var joined = held.joined(value)
+        joined.isSecret = value.isSecret
+        rest = nil
+        spread(joined, from: offset)
+    }
+
+    func holds(_ offset: Int64) -> Bool { cells[offset] != nil || covers(offset) != nil }
 
     func covers(_ offset: Int64) -> `Object Code`.Value? { offset >= from ? rest : nil }
 
