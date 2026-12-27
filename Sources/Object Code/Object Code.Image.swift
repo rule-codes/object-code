@@ -16,7 +16,10 @@ extension `Object Code` {
 extension `Object Code`.Image {
     init(object: String, bytes: [UInt8]) throws(`Object Code`.Error) {
         let file = try `Object Code`.File(object: object, bytes: bytes)
-        let unit = try `Object Code`.Unit(object: object, file: file)
+        self.init(unit: try `Object Code`.Unit(object: object, file: file), file: file)
+    }
+
+    init(unit: `Object Code`.Unit, file: `Object Code`.File) {
         switch file {
         case .elf(let file): self.init(unit: unit, elf: file)
         case .machO(let file): self.init(unit: unit, machO: file)
@@ -138,4 +141,24 @@ extension `Object Code`.Image {
     private static let addend: UInt8 = 10
     private static let subtractor: UInt8 = 1
     private static let indirect: Set<UInt8> = [5, 6]
+}
+
+extension `Object Code`.Image {
+    var called: `Object Code`.Unit {
+        var returns: [Int: Set<UInt64>] = [:]
+        let sites = unit.sites.filter { site in
+            guard case .indirect = site.target else { return true }
+            let held = returns[site.function] ?? `Object Code`.Program.Body(unit.functions[site.function], in: self).returns(isARM: isARM)
+            returns[site.function] = held
+            return !held.contains(site.address)
+        }
+        return `Object Code`.Unit(
+            object: unit.object,
+            functions: unit.functions,
+            sites: sites,
+            references: unit.references,
+            pointers: unit.pointers,
+            lines: unit.lines
+        )
+    }
 }

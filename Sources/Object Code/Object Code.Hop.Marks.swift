@@ -9,6 +9,8 @@ extension `Object Code`.Hop.Marks {
     static let spawns = Self(rawValue: 1 << 1)
     static let unknown = Self(rawValue: 1 << 2)
 
+    var ofSpawned: Self { [] }
+
     init(calling symbol: String) {
         self =
             switch `Object Code`.Hop.callee(symbol) {

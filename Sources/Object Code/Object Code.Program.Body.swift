@@ -85,3 +85,64 @@ extension `Object Code`.Program.Body {
         return (end?.control ?? .trap) == .trap
     }
 }
+
+extension `Object Code`.Program.Body {
+    func returns(isARM: Bool) -> Set<UInt64> {
+        guard isComplete else { return [] }
+        var entries: [UInt64: `Object Code`.Program.Body.Holding] = [function.start: .init(isARM: isARM)]
+        var jumps: [UInt64: Bool] = [:]
+        var dispatched: `Object Code`.Program.Body.Holding?
+        var isStable = false
+        while !isStable {
+            isStable = true
+            var held: `Object Code`.Program.Body.Holding?
+            func flow(_ state: `Object Code`.Program.Body.Holding, to address: UInt64) {
+                let joined = entries[address].map { $0.joined(state) } ?? state
+                guard entries[address] != joined else { return }
+                entries[address] = joined
+                isStable = false
+            }
+            for instruction in instructions {
+                if leaders.contains(instruction.address) {
+                    if let held { flow(held, to: instruction.address) }
+                    held = entries[instruction.address]
+                }
+                guard var state = held else { continue }
+                for effect in instruction.effects { state.apply(effect) }
+                held = state
+                switch instruction.control {
+                case .next: break
+
+                case .call, .callValue:
+                    for location in `Object Code`.Call.Convention.clobbered(isARM: isARM) { state.registers[location] = nil }
+                    held = state
+
+                case .jump(let target):
+                    if let address = inside(target) { flow(state, to: address) }
+                    held = nil
+
+                case .branch(let target, _, _):
+                    if let address = inside(target) { flow(state, to: address) }
+
+                case .jumpValue(let location):
+                    let isReturn = state.registers[location] == .resume
+                    jumps[instruction.address] = isReturn
+                    if !isReturn {
+                        let joined = dispatched.map { $0.joined(state) } ?? state
+                        if dispatched != joined {
+                            dispatched = joined
+                            isStable = false
+                        }
+                    }
+                    held = nil
+
+                case .end, .trap: held = nil
+                }
+            }
+            if isStable, let dispatched, !leaders.allSatisfy({ tails[$0] == nil || entries[$0] != nil }) {
+                for leader in leaders where tails[leader] != nil { flow(dispatched, to: leader) }
+            }
+        }
+        return Set(jumps.filter(\.value).keys)
+    }
+}

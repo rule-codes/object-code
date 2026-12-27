@@ -423,4 +423,65 @@ extension `Object Code.Graph Tests`.Test.Unit {
         let graph = `Object Code`.Graph(functions: [`Object Code`.Function(name: name, object: "a.o", isExternal: false, calls: [])])
         #expect(`Object Code`.Hidden.verdicts(of: graph) == [.hidden([.clock], calls: [], references: [])])
     }
+
+    @Test(
+        arguments: [
+            (62, [0x49, 0x8B, 0x46, 0x08, 0xFF, 0xE0], true),
+            (62, [0x41, 0xFF, 0x66, 0x08], true),
+            (62, [0x49, 0x8B, 0x0E, 0xFF, 0x61, 0x08], true),
+            (62, [0x49, 0x8B, 0x46, 0x08, 0x50, 0xE8, 0, 0, 0, 0, 0x58, 0xFF, 0xE0], true),
+            (62, [0x49, 0x8B, 0x45, 0x10, 0xFF, 0xE0], false),
+            (62, [0x41, 0xFF, 0x66, 0x10], false),
+            (62, [0x49, 0x8B, 0x46, 0x08, 0x85, 0xFF, 0x74, 0x04, 0x49, 0x8B, 0x45, 0x10, 0xFF, 0xE0], false),
+            (183, [0xC1, 0x06, 0x40, 0xF9, 0x20, 0x00, 0x1F, 0xD6], true),
+            (183, [0xC8, 0x02, 0x40, 0xF9, 0x01, 0x05, 0x40, 0xF9, 0x20, 0x00, 0x1F, 0xD6], true),
+            (183, [0x81, 0x0A, 0x40, 0xF9, 0x20, 0x00, 0x1F, 0xD6], false),
+        ] as [(UInt64, [UInt8], Bool)]
+    )
+    func `only a jump through the resume pointer of the own context returns`(machine: UInt64, code: [UInt8], returns: Bool) throws {
+        let bytes = `Object Code.Graph ELF Tests`.object(
+            machine: machine,
+            sections: [.init(name: ".text.f", flags: 6, bytes: code)],
+            symbols: [.init(name: "f", info: 0x12, section: 1, size: UInt64(code.count))]
+        )
+        let graph = try `Object Code`.Graph(reading: [("a.o", bytes)])
+        #expect(graph.functions[0].calls.map(\.target).contains(.indirect) != returns)
+    }
+
+    @Test
+    func `a started task counts for hidden reads and allocation, and switches no executor of its starter`() {
+        let started = `Object Code`.Call(target: .function(1), address: 0, line: nil, isSpawned: true)
+        let child = ["_clock_gettime", "_swift_task_switch", "_swift_allocObject"].map { symbol in
+            `Object Code`.Call(target: .external(symbol), address: 0, line: nil)
+        }
+        let graph = `Object Code`.Graph(functions: [
+            `Object Code`.Function(name: "starter", object: "a.o", isExternal: true, calls: [started]),
+            `Object Code`.Function(name: "child", object: "a.o", isExternal: false, calls: child),
+        ])
+        #expect(`Object Code`.Hidden.verdicts(of: graph).first == .hidden([.clock], calls: [started], references: []))
+        #expect(`Object Code`.Allocation.verdicts(of: graph).first == .allocates([started]))
+        #expect(`Object Code`.Hop.verdicts(of: graph).first == .clean)
+    }
+
+    @Test
+    func `a task started without a frame takes the function pointer it is given as its task`() throws {
+        let bytes = `Object Code.Graph Tests`.object(
+            code: [
+                `Object Code.Graph Tests`.bl, 0x9000_0000, `Object Code.Graph Tests`.ret,
+                `Object Code.Graph Tests`.bl, `Object Code.Graph Tests`.ret,
+            ],
+            branches: [(0, 2), (12, 3)],
+            pages: [(4, 4)],
+            symbols: [
+                .init(name: "_$s1a7starteryyF", isExternal: true, section: 1, value: 0),
+                .init(name: "_$s1a5childyyYaF", isExternal: false, section: 1, value: 12),
+                .init(name: "_swift_task_create", isExternal: true, section: 0, value: 0),
+                .init(name: "_clock_gettime", isExternal: true, section: 0, value: 0),
+                .init(name: "_$s1a5childyyYaFTu", isExternal: true, section: 0, value: 0),
+            ]
+        )
+        let graph = try `Object Code`.Graph(reading: [("a.o", bytes)])
+        #expect(graph.functions[0].calls.map(\.isSpawned) == [false, true])
+        #expect(graph.functions[0].calls.last?.target == .function(1))
+    }
 }

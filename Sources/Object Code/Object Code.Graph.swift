@@ -14,7 +14,8 @@ extension `Object Code`.Graph {
         units.reserveCapacity(objects.count)
         for object in objects {
             let file = try `Object Code`.File(object: object.label, bytes: object.bytes)
-            units.append(try `Object Code`.Unit(object: object.label, file: file))
+            let unit = try `Object Code`.Unit(object: object.label, file: file)
+            units.append(`Object Code`.Image(unit: unit, file: file).called)
         }
         let owners = units.map { unit in Self.owners(of: unit.functions.map(\.name)) }
         var indices: [[Int]] = []
@@ -90,13 +91,15 @@ extension `Object Code`.Graph {
                 if part, target == own { continue }
                 calls.append(`Object Code`.Call(target: target, address: site.address, line: line(site.address, in: site.function)))
             }
-            if calls.contains(where: { Self.isFrameAllocation($0.target) }) {
+            let isAllocating = calls.contains { Self.isFrameAllocation($0.target) }
+            if isAllocating || calls.contains(where: { Self.isTaskStart($0.target) }) {
                 var called = Set(calls.map(\.target))
                 for pointer in pointers[offset] ?? [] {
                     let site = `Object Code`.Unit.Site.symbol(name: pointer.symbol, isLocal: pointer.isLocal)
                     let target = Self.resolve(site, in: unit, owners: owners, indices: indices, local: local, exported: exported).target
                     guard target != own, called.insert(target).inserted else { continue }
-                    calls.append(`Object Code`.Call(target: target, address: pointer.address, line: line(pointer.address, in: pointer.function)))
+                    let at = line(pointer.address, in: pointer.function)
+                    calls.append(`Object Code`.Call(target: target, address: pointer.address, line: at, isSpawned: !isAllocating))
                 }
             }
             return `Object Code`.Function(
@@ -118,6 +121,12 @@ extension `Object Code`.Graph {
     private static func isFrameAllocation(_ target: `Object Code`.Call.Target) -> Bool {
         guard case .external(let symbol) = target else { return false }
         return symbol == "swift_task_alloc" || symbol == "_swift_task_alloc"
+    }
+
+    private static func isTaskStart(_ target: `Object Code`.Call.Target) -> Bool {
+        guard case .external(let symbol) = target else { return false }
+        let name = symbol.hasPrefix("_swift") ? String(symbol.dropFirst()) : symbol
+        return `Object Code`.Hop.spawning.contains(name)
     }
 
     private static func resolve(

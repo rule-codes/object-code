@@ -5,6 +5,8 @@ extension `Object Code`.Call {
 extension `Object Code`.Call.Convention {
     static func stack(isARM: Bool) -> `Object Code`.Location { .general(isARM ? 31 : 4) }
 
+    static func context(isARM: Bool) -> `Object Code`.Location { .general(isARM ? 22 : 14) }
+
     static func error(isARM: Bool) -> `Object Code`.Location { .general(isARM ? 21 : 12) }
 
     static func leading(isARM: Bool) -> (first: `Object Code`.Location, second: `Object Code`.Location, third: `Object Code`.Location) {
