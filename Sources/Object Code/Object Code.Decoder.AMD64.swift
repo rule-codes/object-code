@@ -9,6 +9,10 @@ extension `Object Code`.Decoder {
         var prefixes: Set<UInt8> = []
         var rex: UInt8 = 0
         var isVEX = false
+        var isEVEX = false
+        var implied: UInt8 = 0
+        var mask = 0
+        var upper = (register: 0, operand: 0)
         var vector: Int = 0
         var width: Int = 16
         var unit: Int64 = 1
@@ -75,7 +79,7 @@ extension `Object Code`.Decoder.AMD64 {
             rex = payload & 0x80 == 0 ? 4 : 0
             vector = Int(~payload >> 3 & 0xF)
             width = 16 << Int(payload >> 2 & 1)
-            prefixes.formUnion(Self.implied(payload))
+            implied = payload & 3
             rest = rest.dropFirst()
 
         case 0xC4, 0x62:
@@ -83,20 +87,25 @@ extension `Object Code`.Decoder.AMD64 {
             isVEX = true
             rex = ~payload.0 >> 5 & 7 | payload.1 >> 4 & 8
             vector = Int(~payload.1 >> 3 & 0xF)
-            prefixes.formUnion(Self.implied(payload.1))
+            implied = payload.1 & 3
             if first == 0xC4 {
                 width = 16 << Int(payload.1 >> 2 & 1)
             } else {
                 let last = byte()
+                isEVEX = true
+                mask = Int(last & 7)
+                upper = (Int(~payload.0 & 0x10), Int(~payload.0 >> 2 & 0x10))
+                vector |= Int(~last & 8) << 1
                 width = 16 << Int(last >> 5 & 3)
-                let element = Tuple.element(map: instruction.map, prefix: payload.1 & 3, opcode: opcode, isWide: isWide)
-                unit = Tuple(map: instruction.map, prefix: payload.1 & 3, opcode: opcode)
+                let element = Tuple.element(map: instruction.map, prefix: implied, opcode: opcode, isWide: isWide)
+                unit = Tuple(map: instruction.map, prefix: implied, opcode: opcode)
                     .size(vector: Int64(width), element: element, isWide: isWide, isBroadcast: last & 0x10 != 0)
             }
             rest = rest.dropFirst()
 
         default: rest = rest.dropFirst(instruction.map == .primary ? 0 : instruction.map == .escape0F ? 1 : 2)
         }
+        prefixes.formUnion(Self.implied(implied))
     }
 
     private static func implied(_ payload: UInt8) -> [UInt8] {
@@ -116,7 +125,11 @@ extension `Object Code`.Decoder.AMD64 {
         if modRM & 7 == 4 {
             let sib = byte()
             let index = Int(sib >> 3 & 7 | (rex & 2) << 2)
-            if index != 4 {
+            if isIndexedByVector {
+                effects.append(.mix(.left, `Object Code`.Location.Lanes(register: index | vector & 16).all + elements))
+                place.index = .left
+                place.scale = 1 << Int64(sib >> 6)
+            } else if index != 4 {
                 place.index = .general(index)
                 place.scale = 1 << Int64(sib >> 6)
             }
@@ -140,7 +153,11 @@ extension `Object Code`.Decoder.AMD64 {
             place.target = .address(next &+ UInt64(bitPattern: place.displacement))
             place.displacement = 0
         }
-        return prefixes.isDisjoint(with: [0x64, 0x65]) ? place : `Object Code`.Address(target: .symbol("thread", 0))
+        return segmented(place)
+    }
+
+    private func segmented(_ place: `Object Code`.Address) -> `Object Code`.Address {
+        prefixes.isDisjoint(with: [0x64, 0x65]) ? place : `Object Code`.Address(target: .symbol("thread", 0))
     }
 
     private static func moved(_ target: `Object Code`.Target, by bias: Int64) -> `Object Code`.Target {
@@ -171,11 +188,11 @@ extension `Object Code`.Decoder.AMD64 {
     }
 
     private var lanes: `Object Code`.Location.Lanes {
-        `Object Code`.Location.Lanes(register: selector | Int(rex & 4) << 1)
+        `Object Code`.Location.Lanes(register: selector | Int(rex & 4) << 1 | upper.register)
     }
 
     private var operandLanes: `Object Code`.Location.Lanes {
-        `Object Code`.Location.Lanes(register: Int(modRM & 7 | (rex & 1) << 3))
+        `Object Code`.Location.Lanes(register: Int(modRM & 7 | (rex & 1) << 3) | upper.operand)
     }
 
     private var encoded: `Object Code`.Location { .general(Int(opcode & 7 | (rex & 1) << 3)) }
@@ -324,6 +341,7 @@ extension `Object Code`.Decoder.AMD64 {
             effects.append(.mix(register(), [value]))
             effects.append(.mix(.flags, [register()]))
 
+        case 0x6C...0x6F: string()
         case 0x70...0x7F: control = .branch(destination(), on: [.flags], when: `Object Code`.Condition(amd64: opcode))
 
         case 0x80, 0x81, 0x83:
@@ -371,6 +389,8 @@ extension `Object Code`.Decoder.AMD64 {
             pop(.other)
             effects.append(.mix(.flags, [.other]))
 
+        case 0x9E: effects.append(.mix(.flags, [.flags, .general(0)]))
+        case 0x9F: effects.append(.mix(.general(0), [.general(0), .flags]))
         case 0xA0...0xA3: absolute(isByte: isByte)
         case 0xA4...0xA7, 0xAA...0xAF: string()
         case 0xA8: effects.append(.mix(.flags, [low(.general(0), as: .left)]))
@@ -407,6 +427,8 @@ extension `Object Code`.Decoder.AMD64 {
                 write(.other, isByte: isByte)
             }
 
+        case 0xC8: enter()
+
         case 0xC9:
             effects.append(.move(.general(4), .general(5)))
             pop(.general(5))
@@ -414,6 +436,18 @@ extension `Object Code`.Decoder.AMD64 {
         case 0xCC, 0xF4: control = .trap
         case 0xE8: control = .call(destination())
         case 0xE9, 0xEB: control = .jump(destination())
+
+        case 0xD7:
+            let index = low(.general(0), as: .left)
+            effects.append(.load([.scratch], segmented(`Object Code`.Address(base: .general(3), index: index)), width: 1))
+            effects.append(.insert(.general(0), .scratch))
+
+        case 0xE0...0xE2:
+            let count = `Object Code`.Location.general(1)
+            effects.append(.offset(.scratch, count, -1))
+            effects.append(prefixes.contains(0x67) ? .narrow(count, .scratch) : .move(count, .scratch))
+            control = .branch(destination(), on: opcode == 0xE2 ? [count] : [count, .flags])
+
         case 0xE3: control = .branch(destination(), on: [.general(1)])
         case 0xF6, 0xF7: unary(isByte: isByte)
         case 0xFC, 0xFD, 0xF5, 0xF8, 0xF9: break
@@ -421,6 +455,21 @@ extension `Object Code`.Decoder.AMD64 {
         case 0xD8...0xDF: break
         default: effects.append(.unknown([register(), operand()]))
         }
+    }
+
+    private mutating func enter() {
+        let (stack, frame) = (`Object Code`.Location.general(4), `Object Code`.Location.general(5))
+        push(frame)
+        effects.append(.move(.left, stack))
+        let level = Int(immediate >> 16 & 31)
+        for _ in stride(from: 1, to: level, by: 1) {
+            effects.append(.offset(frame, frame, -8))
+            effects.append(.load([.scratch], `Object Code`.Address(base: frame), width: 8))
+            push(.scratch)
+        }
+        if level > 0 { push(.left) }
+        effects.append(.move(frame, .left))
+        effects.append(.offset(stack, stack, 0 &- (immediate & 0xFFFF)))
     }
 
     private mutating func absolute(isByte: Bool) {
@@ -439,7 +488,8 @@ extension `Object Code`.Decoder.AMD64 {
     private mutating func string() {
         let isRepeated = prefixes.contains(0xF3) || prefixes.contains(0xF2)
         let (result, count, from, into) = (`Object Code`.Location.general(0), `Object Code`.Location.general(1), `Object Code`.Location.general(6), `Object Code`.Location.general(7))
-        let size = opcode & 1 == 0 ? 1 : size
+        let isPort = opcode < 0x70
+        let size = opcode & 1 == 0 ? 1 : isPort ? min(size, 4) : size
         let width = isRepeated ? 8 : size
         if isRepeated {
             effects.append(.time([count]))
@@ -449,7 +499,17 @@ extension `Object Code`.Decoder.AMD64 {
         let target = `Object Code`.Address(base: into, index: isRepeated ? .other : nil)
         var compared: [`Object Code`.Location] = []
         var moved = [from, into]
+        if isPort { effects.append(.unknown([.general(2)])) }
         switch opcode & 0xFE {
+        case 0x6C:
+            effects.append(.store([.zero], target, width: width))
+            moved = [into]
+
+        case 0x6E:
+            effects.append(.load([.scratch], source, width: width))
+            effects.append(.unknown([.scratch]))
+            moved = [from]
+
         case 0xA4:
             effects.append(.load([.scratch], source, width: width))
             effects.append(.store([.scratch], target, width: width))
@@ -688,6 +748,8 @@ extension `Object Code`.Decoder.AMD64 {
 
         case 0xC8...0xCF: effects.append(.mix(encoded, [encoded]))
 
+        case 0xF7: storeSelected()
+
         case 0xEF, 0x57:
             if place == nil, lanes == operandLanes {
                 for lane in lanes.all { effects.append(.constant(lane, 0)) }
@@ -777,6 +839,81 @@ extension `Object Code`.Decoder.AMD64 {
             packed(value)
         }
     }
+}
+
+extension `Object Code`.Decoder.AMD64 {
+    private var isIndexedByVector: Bool {
+        guard isVEX, instruction.map == .escape0F38 else { return false }
+        return switch opcode {
+        case 0x90...0x93: true
+        case 0xA0...0xA3, 0xC6, 0xC7: isEVEX
+        default: false
+        }
+    }
+
+    private var vectorLanes: `Object Code`.Location.Lanes { `Object Code`.Location.Lanes(register: vector) }
+
+    private var held: [`Object Code`.Location] { mask == 0 ? [] : [.mask(mask)] }
+
+    private var elements: [`Object Code`.Location] { isEVEX ? held : vectorLanes.all }
+
+    private var isMaskOperation: Bool {
+        switch instruction.map {
+        case .escape0F: [0x41, 0x42, 0x44, 0x45, 0x46, 0x47, 0x4A, 0x4B, 0x90, 0x91, 0x92, 0x93, 0x98, 0x99].contains(opcode)
+        case .escape0F3A: !isEVEX && (0x30...0x33).contains(opcode)
+        default: false
+        }
+    }
+
+    private var writesMask: Bool {
+        guard isEVEX else { return false }
+        return switch (instruction.map, implied, opcode) {
+        case (.escape0F, _, 0x64...0x66), (.escape0F, _, 0x74...0x76), (.escape0F, _, 0xC2): true
+        case (.escape0F38, 1...2, 0x26...0x27), (.escape0F38, 1...2, 0x29), (.escape0F38, 1, 0x37), (.escape0F38, 2, 0x39): true
+        case (.escape0F38, 1, 0x8F), (.escape0F38, 3, 0x68): true
+        case (.escape0F3A, _, 0x1E...0x1F), (.escape0F3A, _, 0x3E...0x3F), (.escape0F3A, _, 0x66...0x67), (.escape0F3A, _, 0xC2): true
+        default: false
+        }
+    }
+
+    private var readsMask: Bool {
+        isEVEX && instruction.map == .escape0F38 && implied == 2 && [0x28, 0x2A, 0x38, 0x3A].contains(opcode)
+    }
+
+    private var isSelectedStore: Bool { !isEVEX && instruction.map == .escape0F38 && [0x2E, 0x2F, 0x8E].contains(opcode) }
+
+    private var written: Int? {
+        switch (instruction.map, implied, opcode) {
+        case (.escape0F, _, 0x11): implied < 2 ? width : implied == 2 ? 4 : 8
+        case (.escape0F, _, 0x13), (.escape0F, _, 0x17), (.escape0F, _, 0xD6): 8
+        case (.escape0F, _, 0x29), (.escape0F, _, 0x2B), (.escape0F, _, 0x7F), (.escape0F, _, 0xE7): width
+        case (.evex5, 2, 0x11): 2
+        case (.escape0F3A, 1, 0x19), (.escape0F3A, 1, 0x39): 16
+        case (.escape0F3A, 1, 0x1B), (.escape0F3A, 1, 0x3B): 32
+        case (.escape0F3A, 1, 0x1D): width / 2
+        case (.escape0F38, 2, 0x10...0x15), (.escape0F38, 2, 0x20...0x25), (.escape0F38, 2, 0x30...0x35): Int(unit)
+        case (.escape0F38, 1, 0x63) where isEVEX, (.escape0F38, 1, 0x8A...0x8B) where isEVEX: width
+        default: isSelectedStore ? width : nil
+        }
+    }
+
+    private mutating func store(_ inputs: [`Object Code`.Location], _ place: `Object Code`.Address, width: Int, isPartial: Bool) {
+        effects.append(.mix(.scratch, inputs))
+        guard isPartial, width >= 8 else {
+            effects.append(.store([`Object Code`.Location](repeating: .scratch, count: max(1, width / 8)), place, width: width))
+            return
+        }
+        for offset in stride(from: 0, to: width, by: 4) {
+            var part = place
+            part.displacement &+= Int64(offset)
+            effects.append(.store([.scratch], part, width: 4))
+        }
+    }
+
+    private mutating func storeSelected() {
+        let place = segmented(`Object Code`.Address(base: .general(7)))
+        store(lanes.all + operandLanes.all, place, width: prefixes.contains(0x66) ? 16 : 8, isPartial: true)
+    }
 
     private mutating func vex() {
         let isGeneral = (instruction.map == .escape0F38 && opcode >= 0xF2 && opcode <= 0xF7) || (instruction.map == .escape0F3A && opcode == 0xF0)
@@ -790,33 +927,138 @@ extension `Object Code`.Decoder.AMD64 {
         }
         guard instruction.modRM != nil else { return }
         if isStringComparison { return compareStrings() }
-        let isStore = instruction.map == .escape0F && [0x11, 0x13, 0x17, 0x29, 0x2B, 0x7F, 0xD6, 0xE7].contains(opcode)
-        if isStore, let place {
-            let isScalar = !prefixes.isDisjoint(with: [0xF2, 0xF3]) && opcode == 0x11
-            let width = isScalar ? (prefixes.contains(0xF3) ? 4 : 8) : [0x13, 0x17, 0xD6].contains(opcode) ? 8 : width
-            effects.append(.mix(.scratch, lanes.all))
-            effects.append(.store([`Object Code`.Location](repeating: .scratch, count: max(1, width / 8)), place, width: width))
+        if isMaskOperation { return masks() }
+        if isIndexedByVector, let place { return indexed(place) }
+        if instruction.map == .escape0F, opcode == 0xF7 { return storeSelected() }
+        if instruction.map == .escape0F38, (0xE0...0xEF).contains(opcode), let place { return add(to: place) }
+        if insertGeneral() || extractGeneral() { return }
+        if let written, let place {
+            let inputs = lanes.all + (isSelectedStore ? vectorLanes.all : held)
+            store(inputs, place, width: written, isPartial: isSelectedStore || mask != 0)
             return
         }
-        if instruction.map == .escape0F, opcode == 0x7E, !prefixes.contains(0xF3) {
-            write(lanes.low, width: isWide ? 8 : 4)
+        packedWide()
+    }
+
+    private mutating func packedWide() {
+        let isFirst = instruction.map == .escape0F
+        let isCompared = isFirst && (0x74...0x76).contains(opcode)
+        if place == nil, mask == 0, vectorLanes == operandLanes, isCompared || isFirst && [0x57, 0xEF].contains(opcode) {
+            let into = writesMask ? [.mask(selector)] : lanes.all
+            for location in into { effects.append(.mix(location, [])) }
             return
         }
-        let value = readWide()
-        let inputs = value.all + `Object Code`.Location.Lanes(register: vector).all + lanes.all
-        if instruction.map == .escape0F, opcode == 0x5E { effects.append(.time(inputs)) }
-        if instruction.map == .escape0F, opcode == 0xD7 || opcode == 0x50 {
-            effects.append(.mix(register(), operandLanes.all))
+        let value = readsMask ? [.mask(Int(modRM & 7))] : readWide().all
+        if isFirst, (0x71...0x73).contains(opcode) {
+            spread(value + held + (mask == 0 ? [] : vectorLanes.all), into: vectorLanes)
+        } else if writesMask {
+            effects.append(.mix(.scratch, value + vectorLanes.all + held))
+            effects.append(.mix(.mask(selector), [.scratch]))
+            if instruction.map == .escape0F38, opcode == 0x68 { effects.append(.mix(.mask(selector ^ 1), [.scratch])) }
             return
+        } else {
+            var inputs = value + vectorLanes.all + lanes.all + held
+            let isBlend = !isEVEX && instruction.map == .escape0F3A && (0x4A...0x4C).contains(opcode)
+            if isBlend { inputs += `Object Code`.Location.Lanes(register: Int(immediate >> 4 & 15)).all }
+            if isFirst || instruction.map == .evex5, opcode == 0x5E || opcode == 0x51 { effects.append(.time(inputs)) }
+            spread(inputs, into: written == nil ? lanes : operandLanes)
         }
-        spread(inputs, into: isStore ? operandLanes : lanes)
         effects.append(.mix(.flags, [.flags, .scratch]))
     }
 
     private mutating func readWide() -> `Object Code`.Location.Lanes {
         guard let place else { return operandLanes }
-        let isScalar = !prefixes.isDisjoint(with: [0xF2, 0xF3]) && [0x10, 0x2A, 0x2C, 0x2D, 0x51, 0x58, 0x59, 0x5A, 0x5C, 0x5D, 0x5E, 0x5F, 0x7E].contains(opcode)
+        let isScalar =
+            instruction.map != .escape0F38 && implied >= 2 && [0x10, 0x51, 0x58, 0x59, 0x5A, 0x5C, 0x5D, 0x5E, 0x5F, 0x7E].contains(opcode)
         effects += `Object Code`.Decoder.gathered(from: place, width: isScalar ? 8 : width)
         return `Object Code`.Location.Lanes(low: .scratch, high: .scratch)
+    }
+}
+
+extension `Object Code`.Decoder.AMD64 {
+    private mutating func masks() {
+        let into = `Object Code`.Location.mask(selector)
+        let right = `Object Code`.Location.mask(Int(modRM & 7))
+        let width = isWide ? (implied == 0 ? 8 : 4) : (implied == 0 ? 2 : 1)
+        switch opcode {
+        case 0x90:
+            effects.append(place.map { .load([into], $0, width: width) } ?? .move(into, right))
+
+        case 0x91: if let place { effects.append(.store([into], place, width: width)) }
+        case 0x92: effects.append(.mix(into, [operand()]))
+        case 0x93: effects.append(.mix(register(), [right]))
+        case 0x98, 0x99: effects.append(.mix(.flags, [into, right]))
+        case 0x44, 0x30...0x33: effects.append(.mix(into, [right]))
+        case 0x46 where right == .mask(vector), 0x47 where right == .mask(vector): effects.append(.mix(into, []))
+        default: effects.append(.mix(into, [.mask(vector), right]))
+        }
+    }
+
+    private mutating func indexed(_ place: `Object Code`.Address) {
+        switch opcode {
+        case 0x90...0x93:
+            effects.append(.load([.other], place, width: 4))
+            spread(lanes.all + elements + [.other], into: lanes)
+
+        case 0xA0...0xA3: store(lanes.all + held, place, width: 4, isPartial: false)
+        default: return effects.append(.load([.other], place, width: 4))
+        }
+        for location in elements { effects.append(.constant(location, 0)) }
+    }
+
+    private mutating func add(to place: `Object Code`.Address) {
+        let width = isWide ? 8 : 4
+        effects.append(.load([.other], place, width: width))
+        effects.append(.mix(.flags, [.other, register()]))
+        effects.append(.mix(.left, [.other, .general(vector)]))
+        effects.append(.choose(.right, [.left, .other], by: [.flags]))
+        effects.append(.store([.right], place, width: width))
+        put(.other, into: register(), width: width)
+    }
+
+    private mutating func insertGeneral() -> Bool {
+        let whole = isWide ? 8 : 4
+        switch (instruction.map, implied, opcode) {
+        case (.escape0F, 1, 0x6E), (.evex5, 1, 0x6E):
+            let value = read(width: instruction.map == .evex5 ? 2 : whole)
+            effects.append(isWide ? .move(lanes.low, value) : .mix(lanes.low, [value]))
+            effects.append(.constant(lanes.high, 0))
+
+        case (.escape0F, 2...3, 0x2A), (.escape0F, 2...3, 0x7B), (.evex5, 2, 0x2A), (.evex5, 2, 0x7B):
+            let value = read(width: whole)
+            effects.append(.mix(lanes.low, [vectorLanes.low, value]))
+            effects.append(.mix(lanes.high, [vectorLanes.high]))
+
+        case (.escape0F, 1, 0xC4), (.escape0F3A, 1, 0x20), (.escape0F3A, 1, 0x22):
+            let value = read(width: opcode == 0xC4 ? 2 : opcode == 0x20 ? 1 : whole)
+            effects.append(.mix(lanes.low, [vectorLanes.low, value]))
+            effects.append(.mix(lanes.high, [vectorLanes.high, value]))
+
+        case (.escape0F38, 1, 0x7A...0x7C) where isEVEX:
+            for lane in lanes.all { effects.append(.mix(lane, held + [operand()] + (mask == 0 ? [] : [lane]))) }
+
+        default: return false
+        }
+        return true
+    }
+
+    private mutating func extractGeneral() -> Bool {
+        let whole = isWide ? 8 : 4
+        switch (instruction.map, implied, opcode) {
+        case (.escape0F, 2...3, 0x2C...0x2D), (.escape0F, 2...3, 0x78...0x79), (.evex5, 2, 0x2C...0x2D), (.evex5, 2, 0x78...0x79):
+            let value = readLanes(width: instruction.map == .evex5 ? 2 : implied == 2 ? 4 : 8)
+            effects.append(.mix(register(), [value.low]))
+
+        case (.escape0F, _, 0x50), (.escape0F, _, 0xC5), (.escape0F, _, 0xD7): effects.append(.mix(register(), operandLanes.all))
+        case (.escape0F, 0...1, 0x7E): write(lanes.low, width: whole)
+
+        case (.evex5, 1, 0x7E), (.escape0F3A, 1, 0x14...0x17):
+            let width = instruction.map == .evex5 || opcode == 0x15 ? 2 : opcode == 0x14 ? 1 : opcode == 0x16 ? whole : 4
+            effects.append(.mix(.other, lanes.all))
+            write(.other, width: place == nil ? 8 : width)
+
+        default: return false
+        }
+        return true
     }
 }

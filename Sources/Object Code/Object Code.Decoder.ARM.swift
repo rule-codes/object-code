@@ -61,7 +61,13 @@ extension `Object Code`.Decoder.ARM {
             let named = target ?? .address(here &+ UInt64(bitPattern: isWide ? page << 12 : page))
             effects.append(.address(general(0), `Object Code`.Address(target: named)))
 
-        case 0b010, 0b011:
+        case 0b011 where bits(22, 1) == 0:
+            let distance = Int64(bits(16, 6)) << 4
+            effects.append(.offset(pointer(0), pointer(5), bits(30, 1) == 1 ? 0 &- distance : distance))
+
+        case 0b011: effects.append(.mix(general(0), [general(5)]))
+
+        case 0b010:
             let value = Int64(bits(10, 12)) << (bits(22, 1) == 1 ? 12 : 0)
             let isSubtraction = bits(30, 1) == 1
             let distance = isSubtraction ? 0 &- value : value
@@ -374,6 +380,7 @@ extension `Object Code`.Decoder.ARM {
 
         case 0b111: single(isVector: isVector)
         case 0b001 where isVector: structure()
+        case 0b011 where bits(30, 2) == 0 && bits(21, 1) == 0 && bits(10, 2) == 1: bulk()
         default: exclusive()
         }
     }
@@ -456,7 +463,9 @@ extension `Object Code`.Decoder.ARM {
 
     private mutating func exclusive() {
         let isOrdered = bits(23, 1) == 1
-        if bits(24, 5) == 0b11001 {
+        if bits(24, 8) == 0b1101_1001, bits(21, 1) == 1 {
+            tag()
+        } else if bits(24, 5) == 0b11001 {
             let shifted = `Object Code`.Address(base: pointer(5), displacement: signed(12, 9))
             access([general(0)], shifted, width: 1 << bits(30, 2), isLoad: bits(22, 2) != 0)
         } else if bits(21, 1) == 1, isOrdered {
@@ -471,6 +480,38 @@ extension `Object Code`.Decoder.ARM {
             if bits(21, 1) == 1 { access([general(10)], `Object Code`.Address(base: .scratch, displacement: Int64(width)), width: width, isLoad: isLoad) }
             if !isLoad, !isOrdered { effects.append(.mix(general(16), [])) }
         }
+    }
+
+    private mutating func tag() {
+        let base = pointer(5)
+        let distance = signed(12, 9) << 4
+        let mode = bits(10, 2)
+        if mode == 3 { effects.append(.offset(base, base, distance)) }
+        let place = `Object Code`.Address(base: base, displacement: mode == 0 || mode == 2 ? distance : 0)
+        let isZeroing = mode != 0 && bits(22, 1) == 1
+        let count = isZeroing ? (bits(23, 1) == 1 ? 4 : 2) : 1
+        effects.append(.store([`Object Code`.Location](repeating: .zero, count: count), place, width: isZeroing ? count * 8 : 1))
+        if mode == 0, bits(22, 2) == 3 { effects.append(.mix(general(0), [])) }
+        if mode == 1 { effects.append(.offset(base, base, distance)) }
+    }
+
+    private mutating func bulk() {
+        let isFill = bits(22, 2) == 3
+        let (target, source, count) = (general(0), general(16), general(5))
+        effects.append(.time([count]))
+        effects.append(.extent(.other, count, 1))
+        if isFill {
+            effects.append(.mix(.scratch, [source]))
+        } else {
+            effects.append(.load([.scratch], `Object Code`.Address(base: source, index: .other), width: 8))
+        }
+        effects.append(.store([.scratch], `Object Code`.Address(base: target, index: .other), width: 8))
+        let isLast = bits(isFill ? 14 : 22, 2) == 2
+        for register in isFill ? [target] : [target, source] {
+            effects.append(isLast ? .sum(register, register, count) : .choose(register, [register], by: [count]))
+        }
+        guard isLast else { return }
+        effects.append(.constant(count, 0))
     }
 
     private mutating func compare(_ registers: [(expected: Int, given: Int)], scale: Int) {

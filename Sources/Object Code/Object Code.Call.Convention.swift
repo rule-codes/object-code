@@ -28,6 +28,7 @@ extension `Object Code`.Call.Convention {
     static func clobbered(isARM: Bool) -> [`Object Code`.Location] {
         (isARM ? Array(0...18) : [0, 1, 2, 6, 7, 8, 9, 10, 11]).map(`Object Code`.Location.general)
             + (0..<32).flatMap { `Object Code`.Location.Lanes(register: $0).all }
+            + (0..<8).map(`Object Code`.Location.mask)
             + [.flags, .scratch, .other]
     }
 }
