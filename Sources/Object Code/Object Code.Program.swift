@@ -53,11 +53,6 @@ extension `Object Code`.Program {
         return Entry(image: image, address: images[image].sections[section].start &+ UInt64(bitPattern: offset))
     }
 
-    func isCode(_ region: `Object Code`.Region) -> Bool {
-        guard case .section(let image, let section) = region.kind, section >= 0 else { return false }
-        return images[image].sections[section].isCode
-    }
-
     func function(at entry: Entry) -> Int? {
         let unit = images[entry.image].unit
         guard let index = unit.function(at: entry.address), unit.functions[index].start == entry.address else { return nil }

@@ -1,0 +1,187 @@
+import Object_Code
+import Testing
+
+@Suite
+struct `Object Code.Flow Tests` {
+    static let enter = `Object Code.Program Fixture`.a(0xD100_83FF)
+    static let leave = [`Object Code.Program Fixture`.a(0x9100_83FF), `Object Code.Program Fixture`.a(0xD65F_03C0)]
+    static let ret = `Object Code.Program Fixture`.a(0xD65F_03C0)
+
+    @Test
+    func `a callee that branches on a secret behind its argument is found`() throws {
+        typealias F = `Object Code.Program Fixture`
+        let verdict = try F.verdict([
+            (
+                "root",
+                [Self.enter, F.a(0xF900_03E1, mark: "mark-word x1"), F.a(0x9100_03E0), F.a(0x9400_0000, names: "f")] + Self.leave
+            ),
+            ("f", [F.a(0xF940_0002), F.a(0xB500_0022), Self.ret]),
+        ])
+        #expect(verdict.findings.map(\.kind) == [.branch])
+        #expect(verdict.findings.first?.function == "f")
+    }
+
+    @Test
+    func `a secret behind a pointer that is itself behind the argument is followed`() throws {
+        typealias F = `Object Code.Program Fixture`
+        let verdict = try F.verdict([
+            (
+                "root",
+                [Self.enter, F.a(0xF900_03E1, mark: "mark-bytes x1"), F.a(0x9100_03E0), F.a(0x9400_0000, names: "f")] + Self.leave
+            ),
+            ("f", [F.a(0xF940_0002), F.a(0xF940_0043), F.a(0xB500_0023), Self.ret]),
+        ])
+        #expect(verdict.findings.map(\.kind) == [.branch])
+        #expect(verdict.findings.first?.function == "f")
+    }
+
+    @Test(arguments: ["mark-word x1", "mark-bytes x1"])
+    func `an unknown function that reaches a secret through a pointer is unknown`(mark: String) throws {
+        typealias F = `Object Code.Program Fixture`
+        let verdict = try F.verdict([
+            (
+                "root",
+                [Self.enter, F.a(0xF900_03E1, mark: mark), F.a(0x9100_03E0), F.a(0x9400_0000, names: "given")] + Self.leave
+            )
+        ])
+        #expect(verdict.findings.map(\.kind) == [.unknown(.call("given"))])
+    }
+
+    @Test
+    func `a secret kept in global memory is secret to a callee that reads it`() throws {
+        typealias F = `Object Code.Program Fixture`
+        let verdict = try F.verdict([
+            (
+                "root",
+                [
+                    F.a(0x9000_0002, names: "g"), F.a(0xF900_0041, mark: "mark-word x1"), F.a(0xAA1F_03E1), F.a(0xAA1F_03E0),
+                    F.a(0x9400_0000, names: "f"), Self.ret,
+                ]
+            ),
+            ("f", [F.a(0x9000_0002, names: "g"), F.a(0xF940_0043), F.a(0xB500_0023), Self.ret]),
+        ])
+        #expect(verdict.findings.map(\.kind) == [.branch])
+        #expect(verdict.escapes)
+    }
+
+    @Test
+    func `memory a callee marks secret through its argument is secret after it returns`() throws {
+        typealias F = `Object Code.Program Fixture`
+        let verdict = try F.verdict([
+            (
+                "root",
+                [
+                    F.a(0xAA00_03F3, mark: "mark-word x5"), F.a(0x9400_0000, names: "f"), F.a(0xF940_0262),
+                    F.a(0xB500_0022), Self.ret,
+                ]
+            ),
+            ("f", [F.a(0xF940_0001), F.a(0xD503_201F, mark: "mark-bytes x0"), Self.ret]),
+        ])
+        #expect(verdict.findings.map(\.kind) == [.branch])
+        #expect(verdict.findings.first?.function == "root")
+    }
+
+    @Test
+    func `a pointer a callee takes from the caller's stack leads back to what the caller put there`() throws {
+        typealias F = `Object Code.Program Fixture`
+        let verdict = try F.verdict([
+            (
+                "root",
+                [
+                    Self.enter, F.a(0xF900_03E0, mark: "mark-bytes x0"), F.a(0x9400_0000, names: "f"), F.a(0xF940_0002),
+                    F.a(0xB500_0022),
+                ] + Self.leave
+            ),
+            ("f", [F.a(0xF940_03E0), Self.ret]),
+        ])
+        #expect(verdict.findings.map(\.kind) == [.branch])
+        #expect(verdict.findings.first?.function == "root")
+    }
+
+    @Test
+    func `memory a callee allocates is followed by the caller`() throws {
+        typealias F = `Object Code.Program Fixture`
+        let verdict = try F.verdict([
+            (
+                "root",
+                [
+                    F.a(0xD503_201F, mark: "mark-word x1"), F.a(0x9400_0000, names: "f"), F.a(0xF940_0002),
+                    F.a(0xB500_0022), Self.ret,
+                ]
+            ),
+            ("f", [F.a(0xAA01_03F3), F.a(0x9400_0000, names: "malloc"), F.a(0xF900_0013), Self.ret]),
+        ])
+        #expect(verdict.findings.map(\.kind) == [.branch])
+        #expect(verdict.findings.first?.function == "root")
+    }
+
+    @Test
+    func `a copy carries the secret to its destination`() throws {
+        typealias F = `Object Code.Program Fixture`
+        let verdict = try F.verdict([
+            (
+                "root",
+                [
+                    Self.enter, F.a(0xF900_03E1, mark: "mark-word x1"), F.a(0xF900_07E1), F.a(0x9100_43E0), F.a(0x9100_03E1),
+                    F.a(0xD280_0202), F.a(0x9400_0000, names: "memcpy"), F.a(0xF940_0BE3), F.a(0xB500_0023),
+                ] + Self.leave
+            )
+        ])
+        #expect(verdict.findings.map(\.kind) == [.branch])
+    }
+
+    @Test
+    func `a comparison of secret bytes takes time`() throws {
+        typealias F = `Object Code.Program Fixture`
+        let verdict = try F.verdict([
+            (
+                "root",
+                [
+                    Self.enter, F.a(0xF900_03E1, mark: "mark-word x1"), F.a(0x9100_03E0), F.a(0x9100_43E1), F.a(0xD280_0202),
+                    F.a(0x9400_0000, names: "memcmp"),
+                ] + Self.leave
+            )
+        ])
+        #expect(verdict.findings.map(\.kind) == [.time])
+    }
+
+    @Test
+    func `a jump through a register that names a symbol is a call of that symbol`() throws {
+        typealias F = `Object Code.Program Fixture`
+        let verdict = try F.verdict([("root", [F.a(0x9000_0003, names: "g", mark: "mark-word x0"), F.a(0xD61F_0060)])])
+        #expect(verdict.findings.map(\.kind) == [.unknown(.call("g"))])
+    }
+
+    @Test
+    func `a callee that jumps through a register reads every argument`() throws {
+        typealias F = `Object Code.Program Fixture`
+        let verdict = try F.verdict([
+            ("root", [F.a(0xD503_201F, mark: "mark-word x1"), F.a(0x9400_0000, names: "f"), Self.ret]),
+            ("f", [F.a(0xB400_0041), F.a(0xD61F_0060), Self.ret]),
+        ])
+        #expect(!verdict.isClean)
+    }
+
+    @Test
+    func `a pointer stored at an unknown index is still passed to a callee`() throws {
+        typealias F = `Object Code.Program Fixture`
+        let verdict = try F.verdict([
+            (
+                "root",
+                [
+                    Self.enter, F.a(0x9B02_7C42, mark: "mark-bytes x0"), F.a(0xF822_6BE0), F.a(0x9100_03E0),
+                    F.a(0x9400_0000, names: "f"),
+                ] + Self.leave
+            ),
+            ("f", [F.a(0xF940_0002), F.a(0xF940_0043), F.a(0xB500_0023), Self.ret]),
+        ])
+        #expect(verdict.findings.map(\.kind) == [.branch])
+    }
+
+    @Test
+    func `the low byte of a known constant stays known`() throws {
+        typealias F = `Object Code.Program Fixture`
+        let lines = [F.Line(bytes: [0xB8, 5, 0, 0, 0], mark: "mark-word %rdx"), F.Line(bytes: [0x84, 0xC0]), F.Line(bytes: [0xC3])]
+        #expect(try F.verdict(machine: 62, [("root", lines)]).isClean)
+    }
+}

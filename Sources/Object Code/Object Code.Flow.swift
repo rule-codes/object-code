@@ -31,7 +31,7 @@ extension `Object Code`.Flow {
             return Key(entry: entry, state: joined)
         }
         contexts[widening, default: []].insert(state)
-        if contexts[widening, default: []].count >= Self.width { widened[widening] = state }
+        if let seen = contexts[widening], seen.count >= Self.width { widened[widening] = state }
         return Key(entry: entry, state: state)
     }
 
