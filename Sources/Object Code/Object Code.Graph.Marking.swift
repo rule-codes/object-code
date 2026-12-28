@@ -11,11 +11,11 @@ extension `Object Code`.Graph.Marking {
     init(_ graph: `Object Code`.Graph) {
         let functions = graph.functions
         var callers = [[(index: Int, isSpawned: Bool)]](repeating: [], count: functions.count)
-        passed = [Held](repeating: [], count: functions.count)
+        passed = []
         inherited = []
-        inherited = functions.indices.map { caller in
-            var mark = Held(of: functions[caller])
-            for call in functions[caller].calls where !call.isPassed {
+        inherited = functions.enumerated().map { caller, function in
+            var mark = Held(of: function)
+            for call in function.calls where !call.isPassed {
                 switch call.target {
                 case .function(let callee):
                     if callee >= 0, callee < callers.count { callers[callee].append((caller, call.isSpawned)) } else { mark.formUnion(.unknown) }
@@ -27,17 +27,19 @@ extension `Object Code`.Graph.Marking {
             return mark
         }
         spread(through: callers)
-        for (caller, function) in functions.enumerated() {
+        passed = functions.map { function in
+            var held: Held = []
             for call in function.calls where call.isPassed {
-                passed[caller].formUnion(mark(of: call))
+                held.formUnion(mark(of: call))
             }
+            return held
         }
     }
 
     func mark(of call: `Object Code`.Call) -> Held {
         let held: Held =
             switch call.target {
-            case .function(let callee): inherited.element(at: callee) ?? .unknown
+            case .function(let callee): callee >= 0 && callee < inherited.count ? inherited[callee] : .unknown
             case .external(let symbol): Held(calling: symbol)
             case .indirect: .unknown
             }

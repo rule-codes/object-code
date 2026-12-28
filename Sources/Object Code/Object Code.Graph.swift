@@ -33,8 +33,8 @@ extension `Object Code`.Graph {
         }
         var exported: [String: Int] = [:]
         for (unit, index) in zip(units, indices) {
-            for (offset, function) in unit.functions.enumerated() where function.isExternal && exported[function.name] == nil {
-                exported[function.name] = index[offset]
+            for (function, position) in zip(unit.functions, index) where function.isExternal && exported[function.name] == nil {
+                exported[function.name] = position
             }
         }
         var functions: [`Object Code`.Function] = []
@@ -75,16 +75,18 @@ extension `Object Code`.Graph {
         for (offset, function) in unit.functions.enumerated() where local[function.name] == nil {
             local[function.name] = offset
         }
-        let sites = Dictionary(grouping: unit.sites) { owners[$0.function] }
-        let passed = Dictionary(grouping: unit.passed) { owners[$0.function] }
-        let pointers = Dictionary(grouping: unit.pointers) { owners[$0.function] }
-        let references = Dictionary(grouping: unit.references) { owners[$0.function] }
+        func owner(of part: Int) -> Int { owners[part] }
+        let sites = Dictionary(grouping: unit.sites) { owner(of: $0.function) }
+        let passed = Dictionary(grouping: unit.passed) { owner(of: $0.function) }
+        let pointers = Dictionary(grouping: unit.pointers) { owner(of: $0.function) }
+        let references = Dictionary(grouping: unit.references) { owner(of: $0.function) }
         func line(_ address: UInt64, in part: Int) -> `Object Code`.Line? {
             unit.lines.line(at: address, from: unit.functions[part].start)
         }
-        return unit.functions.enumerated().compactMap { offset, function -> `Object Code`.Function? in
-            guard owners[offset] == offset else { return nil }
-            let own = `Object Code`.Call.Target.function(indices[offset])
+        return zip(unit.functions, zip(owners, indices)).enumerated().compactMap { offset, element -> `Object Code`.Function? in
+            let (function, (owner, position)) = element
+            guard owner == offset else { return nil }
+            let own = `Object Code`.Call.Target.function(position)
             var calls: [`Object Code`.Call] = []
             calls.reserveCapacity(sites[offset]?.count ?? 0)
             for site in sites[offset] ?? [] {
