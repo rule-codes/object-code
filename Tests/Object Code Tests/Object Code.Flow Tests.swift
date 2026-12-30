@@ -223,6 +223,14 @@ struct `Object Code.Flow Tests` {
         #expect(verdicts.first?.findings.map { "\($0.function) \(`Object Code.Flow Fixture`.name(of: $0.kind))" } == findings)
     }
 
+    @Test(arguments: [(100, ["f size?"]), (1_000, [])])
+    func `a check that would hold more than its bound stops and names the function`(bound: Int, findings: [String]) throws {
+        typealias F = `Object Code.Program Fixture`
+        let object = F.object([("root", Self.steps), ("f", [Self.ret])])
+        let verdicts = try `Object Code`.Secret.verdicts(reading: [(label: "f.o", bytes: object)], bound: bound)
+        #expect(verdicts.first?.findings.map { "\($0.function) \(`Object Code.Flow Fixture`.name(of: $0.kind))" } == findings)
+    }
+
     @Test
     func `a function outside every section is unknown`() throws {
         typealias F = `Object Code.MachO Fixture`

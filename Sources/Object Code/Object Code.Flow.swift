@@ -8,10 +8,15 @@ extension `Object Code` {
         var demands: [Program.Entry: Demand] = [:]
         var widened: [Widening: State] = [:]
         var contexts: [Widening: Set<State>] = [:]
+        let bound: Int
+        var held = 0
+        var isFull = false
+        var holders: [Program.Entry: (name: String, values: Int)] = [:]
 
-        init(_ program: Program, limit: Int) {
+        init(_ program: Program, limit: Int, bound: Int) {
             self.program = program
             self.limit = limit
+            self.bound = bound
         }
     }
 }
@@ -22,6 +27,17 @@ extension `Object Code`.Flow {
 }
 
 extension `Object Code`.Flow {
+    func hold(_ values: Int, of entry: `Object Code`.Program.Entry, named name: String) {
+        held += values
+        if held > bound { isFull = true }
+        holders[entry, default: (name, 0)].values += values
+    }
+
+    func drop(_ values: Int, of entry: `Object Code`.Program.Entry) {
+        held -= values
+        holders[entry]?.values -= values
+    }
+
     func key(_ entry: `Object Code`.Program.Entry, _ state: `Object Code`.State) -> Key {
         let holdsSecret = state.registers.contains(where: \.isSecret) || state.memory.values.contains(where: \.isSecret)
         let widening = Widening(entry: entry, holdsSecret: holdsSecret)
@@ -44,7 +60,10 @@ extension `Object Code`.Flow {
         for location in (0..<32).map(`Object Code`.Location.general) where location != `Object Code`.Call.Convention.stack(isARM: isARM) {
             state[location] = `Object Code`.Value(`Object Code`.Place(region: .entry(location), offset: 0, isExact: true))
         }
-        let summary = summary(of: Key(entry: root, state: state), body, depth: 0)
+        var summary = summary(of: Key(entry: root, state: state), body, depth: 0)
+        if isFull, let most = holders.max(by: { ($0.value.values, $1.key.address) < ($1.value.values, $0.key.address) }) {
+            summary.findings.insert(Site(kind: .unknown(.size), function: most.key, name: most.value.name, address: most.key.address))
+        }
         let marks = image.marks.filter { function.start <= $0.key && $0.key < function.end }
             .sorted { $0.key < $1.key }
             .flatMap { address, marks in
@@ -81,7 +100,7 @@ extension `Object Code`.Flow {
             summary.lowest = min(summary.lowest, held.depth)
             return summary
         }
-        guard depth < Self.depth, steps < limit else { return Summary(isCut: true) }
+        guard depth < Self.depth, steps < limit, !isFull else { return Summary(isCut: true) }
         var summary = Summary()
         while true {
             active[key] = (depth, summary)
@@ -92,10 +111,13 @@ extension `Object Code`.Flow {
             if isRecursive { next.exit = next.exit?.settled(after: summary.exit) }
             let isStable = next.exit == summary.exit && next.findings == summary.findings
             summary = next
-            if !isRecursive || isStable { break }
+            if !isRecursive || isStable || isFull { break }
         }
         active[key] = nil
-        if summary.lowest == .max { summaries[key] = summary }
+        if summary.lowest == .max {
+            summaries[key] = summary
+            hold(key.state.size &+ (summary.exit?.size ?? 0), of: key.entry, named: body.function.name)
+        }
         return summary
     }
 }

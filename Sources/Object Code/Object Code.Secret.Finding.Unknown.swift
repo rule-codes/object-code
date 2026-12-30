@@ -6,5 +6,6 @@ extension `Object Code`.Secret.Finding {
         case extent
         case instruction
         case depth
+        case size
     }
 }

@@ -32,6 +32,8 @@ extension `Object Code`.Flow.Pass {
             `Object Code`.Place(region: .frame, offset: 0, isExact: true)
         )
         var states: [UInt64: `Object Code`.State] = [key.entry.address: entry]
+        var local = 0
+        defer { flow.drop(local, of: key.entry) }
         var pending: Set<UInt64> = [key.entry.address]
         if !body.isComplete { report(.unknown(.instruction), at: key.entry.address) }
         while let start = pending.min(), let held = states[start], var rest = body.tails[start] {
@@ -39,7 +41,7 @@ extension `Object Code`.Flow.Pass {
             state = held
             compared = nil
             var isLive = true
-            while isLive, flow.steps < flow.limit, let instruction = rest.popFirst() {
+            while isLive, flow.steps < flow.limit, !flow.isFull, let instruction = rest.popFirst() {
                 flow.steps += 1
                 for mark in image.marks[instruction.address] ?? [] { apply(mark, at: instruction.address) }
                 for effect in instruction.effects { apply(effect, at: instruction.address) }
@@ -50,7 +52,11 @@ extension `Object Code`.Flow.Pass {
                 for successor in successors where body.tails[successor] != nil {
                     let next = successors.count == 2 ? refine(for: successor) : state
                     if states[successor]?.join(next, limits: body.limits) ?? true {
-                        if states[successor] == nil { states[successor] = next }
+                        if states[successor] == nil {
+                            states[successor] = next
+                            local &+= next.size
+                            flow.hold(next.size, of: key.entry, named: body.function.name)
+                        }
                         pending.insert(successor)
                     }
                 }
@@ -400,7 +406,7 @@ extension `Object Code`.Flow.Pass {
             passed = `Object Code`.Flow.Passed(state, arguments: arguments, error: error, demanded: demanded, stack: base)
             summary = flow.summary(of: flow.key(entry, passed.state), body, depth: depth &+ 1)
         }
-        if summary.isCut { return unfollowed(.unknown(.depth), at: address) }
+        if summary.isCut { return flow.isFull ? false : unfollowed(.unknown(.depth), at: address) }
         for (place, width) in passed.demands { demand(place, width: width) }
         result.findings.formUnion(summary.findings)
         result.lowest = min(result.lowest, summary.lowest)

@@ -6,6 +6,8 @@ extension `Object Code` {
 }
 
 extension `Object Code`.State {
+    var size: Int { memory.values.reduce(registers.count) { $0 &+ $1.cells.count &+ 1 } }
+
     private static let open = `Object Code`.Location.all.map { _ in `Object Code`.Value.open }
 
     subscript(location: `Object Code`.Location) -> `Object Code`.Value {
