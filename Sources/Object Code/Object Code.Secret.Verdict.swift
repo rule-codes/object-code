@@ -2,7 +2,7 @@ import Product_Macro
 
 extension `Object Code`.Secret {
     @Memberwise
-    @frozen public struct Verdict: Sendable, Hashable {
+    @frozen public struct Verdict: Hashable {
         public let function: String
         public let object: String
         public let marks: [`Object Code`.Line?]

@@ -2,7 +2,7 @@ import Product_Macro
 
 extension `Object Code` {
     @Memberwise
-    @frozen public struct Function: Sendable, Hashable {
+    @frozen public struct Function: Hashable {
         public let name: String
         public let object: String
         public let isExternal: Bool

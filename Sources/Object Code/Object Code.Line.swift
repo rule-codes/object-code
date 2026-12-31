@@ -1,7 +1,7 @@
 public import DWARF
 
 extension `Object Code` {
-    @frozen public struct Line: Sendable, Hashable {
+    @frozen public struct Line: Hashable {
         public let file: DWARF.Line.Path
         public let line: UInt64
         public let column: UInt64

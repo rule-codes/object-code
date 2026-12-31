@@ -1,5 +1,5 @@
 extension `Object Code`.Secret {
-    @frozen public struct Finding: Sendable, Hashable {
+    @frozen public struct Finding: Hashable {
         public let kind: Kind
         public let function: String
         public let address: UInt64

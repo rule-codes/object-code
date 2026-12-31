@@ -1,5 +1,5 @@
 extension `Object Code` {
-    @frozen public struct Reference: Sendable, Hashable {
+    @frozen public struct Reference: Hashable {
         public let symbol: String
         public let address: UInt64
         public let line: Line?

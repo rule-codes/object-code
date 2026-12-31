@@ -1,5 +1,5 @@
 extension `Object Code` {
-    @frozen public struct Graph: Sendable, Hashable {
+    @frozen public struct Graph: Hashable {
         public let functions: [Function]
 
         public init(functions: [Function]) {

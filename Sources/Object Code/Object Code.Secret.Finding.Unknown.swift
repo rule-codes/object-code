@@ -1,5 +1,5 @@
 extension `Object Code`.Secret.Finding {
-    @frozen public enum Unknown: Sendable, Hashable {
+    @frozen public enum Unknown: Hashable {
         case call(String)
         case indirect
         case pointer
