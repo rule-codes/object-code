@@ -111,6 +111,15 @@ extension `Object Code.Secret Tests`.Test.Unit {
         }
     }
 
+    @Test(arguments: ["capped", "masked"])
+    func `a bound that is no constant ends a write as far as it reaches, and no further`(function: String) throws {
+        let object = `Object Code.Secret Fixture`.limitsELFAMD64
+        let repaired = try `Object Code.Secret Tests`.verdict(function + "_repaired", in: object)
+        #expect(repaired.isClean, "\(repaired.findings)")
+        let leak = try `Object Code.Secret Tests`.verdict(function + "_leak", in: object)
+        #expect(leak.findings.contains { $0.kind == .branch })
+    }
+
     @Test(arguments: `Object Code.Secret Tests`.loops)
     func `the caller of a function that marks and returns a secret is checked too`(object: [UInt8]) throws {
         #expect(try `Object Code.Secret Tests`.verdict("marked", in: object).escapes)

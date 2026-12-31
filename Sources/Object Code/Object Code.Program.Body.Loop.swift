@@ -19,10 +19,10 @@ extension `Object Code`.Program.Body.Loop {
                 if let constant = entry[location].constant {
                     limit = constant
                 } else {
-                    guard let room = entry[location].room, step.distance > 0, staying == .different || staying == .below else {
+                    guard let most = Self.most(entry[location]), step.distance > 0, staying == .different || staying == .below else {
                         return nil
                     }
-                    limit = room.most
+                    limit = most
                     staying = .below
                 }
             }
@@ -35,6 +35,10 @@ extension `Object Code`.Program.Body.Loop {
                 staying: staying
             )
         }.min()
+    }
+
+    private static func most(_ limit: `Object Code`.Value) -> Int64? {
+        limit.room?.most ?? limit.bound.map { $0 - 1 }
     }
 
     static func turns(from start: Int64?, isPositive: Bool, by step: Int64, to limit: Int64, staying: `Object Code`.Condition) -> Int64? {
@@ -80,13 +84,14 @@ extension `Object Code`.Program.Body.Loop {
             state[location] = value
         }
         for exit in exits {
-            guard case .held(let limit) = exit.limit, let room = entry[limit].room, state[limit].room == room,
+            guard case .held(let limit) = exit.limit, entry[limit].constant == nil, let most = Self.most(entry[limit]),
+                Self.most(state[limit]) == most, state[limit].room == entry[limit].room,
                 exit.staying == .different || exit.staying == .below,
                 let step = steps[exit.counter.from], step.from == exit.counter.from, step.distance > 0, exit.counter.distance == step.distance,
-                let start = entry[exit.counter.from].constant, start >= 0, start <= room.most - step.distance
+                let start = entry[exit.counter.from].constant, start >= 0, start <= most - step.distance
             else { continue }
-            var value = `Object Code`.Value(isSecret: state[exit.counter.from].isSecret, limit: room.most - step.distance + 1)
-            value.room = `Object Code`.Room(symbol: room.symbol, most: room.most - step.distance)
+            var value = `Object Code`.Value(isSecret: state[exit.counter.from].isSecret, limit: most - step.distance + 1)
+            value.room = entry[limit].room.map { `Object Code`.Room(symbol: $0.symbol, most: $0.most - step.distance) }
             state[exit.counter.from] = value
         }
         return state

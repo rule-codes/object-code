@@ -174,8 +174,8 @@ extension `Object Code`.Flow.Pass {
         _ from: `Object Code`.Location,
         when condition: `Object Code`.Condition?
     ) {
-        let (held, given) = (state[into], state[from])
         let isSecret = state[.flags].isSecret
+        let (held, given) = (state[into], refined(from, when: condition))
         let isSmaller: Bool =
             switch condition {
             case .below, .atMost: ordered.map { $0.left == from && $0.right == into } ?? false
@@ -191,6 +191,14 @@ extension `Object Code`.Flow.Pass {
         value.limit = bounded.lazy.compactMap(\.bound).min()
         value.room = bounded.lazy.compactMap(\.room).first
         state[into] = value
+    }
+
+    private func refined(_ location: `Object Code`.Location, when condition: `Object Code`.Condition?) -> `Object Code`.Value {
+        let value = state[location]
+        guard value.constant == nil, let compared, compared.location == location,
+            let bound = condition?.bound(against: compared.limit, isLoop: false), bound > 0, bound <= `Object Code`.Bound.largest
+        else { return value }
+        return `Object Code`.Value(isSecret: value.isSecret, limit: min(value.limit ?? bound, bound))
     }
 
     private mutating func apply(_ mark: `Object Code`.Secret.Mark, at address: UInt64) {
