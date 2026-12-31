@@ -1,8 +1,7 @@
 extension `Object Code` {
     internal struct Value: Sendable, Hashable {
-        var isSecret = false
+        var secretBytes: UInt8 = 0
         var isLost = false
-        var isClearBelow = false
         var constant: Int64?
         var limit: Int64?
         var least: Int64?
@@ -17,18 +16,36 @@ extension `Object Code`.Value {
     static let open = Self()
     static let most = 16
 
+    init(
+        isSecret: Bool = false,
+        isLost: Bool = false,
+        constant: Int64? = nil,
+        limit: Int64? = nil,
+        places: [`Object Code`.Place] = []
+    ) {
+        self.secretBytes = isSecret ? .max : 0
+        self.isLost = isLost
+        self.constant = constant
+        self.limit = limit
+        self.places = places
+    }
+
     init(_ place: `Object Code`.Place) { self.init(places: [place]) }
+
+    var isSecret: Bool {
+        get { secretBytes != 0 }
+        set { secretBytes = newValue ? .max : 0 }
+    }
 
     var isGlobal: Bool { places.count == 1 && places[0].isExact && places[0].region.isGlobal }
 
     func secret(_ isSecret: Bool) -> Self {
         var value = self
-        value.isSecret = value.isSecret || isSecret
-        if isSecret { value.isClearBelow = false }
+        if isSecret { value.isSecret = true }
         return value
     }
 
-    var isSecretBelow: Bool { isSecret && !isClearBelow }
+    var isSecretBelow: Bool { secretBytes & 1 != 0 }
 
     var bound: Int64? {
         guard let constant else { return limit }
@@ -38,9 +55,8 @@ extension `Object Code`.Value {
     func joined(_ other: Self, limits: [Int64] = []) -> Self {
         guard self != other else { return self }
         var value = self
-        value.isSecret = isSecret || other.isSecret
+        value.secretBytes = secretBytes | other.secretBytes
         value.isLost = isLost || other.isLost
-        value.isClearBelow = value.isSecret && !isSecretBelow && !other.isSecretBelow
         if constant != other.constant || limit != other.limit {
             value.constant = nil
             value.limit = `Object Code`.Bound.grown(bound, other.bound, limits: limits)

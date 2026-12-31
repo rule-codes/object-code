@@ -256,7 +256,6 @@ extension `Object Code`.Flow.Pass {
         }
         if mark.isWord {
             state[location].isSecret = !mark.isRelease
-            state[location].isClearBelow = false
         } else {
             if state[location].places.isEmpty { report(.unknown(.pointer), at: address) }
             for place in state[location].places { state.expose(place, isSecret: !mark.isRelease) }
@@ -323,6 +322,7 @@ extension `Object Code`.Flow.Pass {
 
         case .narrow(let into, let from):
             var value = state[from]
+            value.secretBytes &= 0x0F
             if value.bound == nil { value.least = nil }
             value.floor = nil
             value.places = []
@@ -343,7 +343,9 @@ extension `Object Code`.Flow.Pass {
             let held = state[into]
             let value = state[from]
             let isSecret = held.isSecret || value.isSecret
-            state[into] = `Object Code`.Value(isSecret: isSecret, isClearBelow: isSecret && !value.isSecretBelow)
+            var inserted = `Object Code`.Value(isSecret: isSecret)
+            if isSecret, !value.isSecretBelow { inserted.secretBytes &= ~1 }
+            state[into] = inserted
 
         case .scale(let into, let from, let factor): state[into] = `Object Code`.State.scaled(state[from], by: factor)
 

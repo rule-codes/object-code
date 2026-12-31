@@ -36,8 +36,12 @@ extension `Object Code`.Flow.Passed {
     }
 
     private static func named(_ value: `Object Code`.Value, _ region: `Object Code`.Region) -> `Object Code`.Value {
-        if value.places.isEmpty || value.isGlobal { return `Object Code`.Value(isSecret: value.isSecret, isLost: value.isLost, places: value.places) }
-        return `Object Code`.Value(isSecret: value.isSecret, places: [`Object Code`.Place(region: region, offset: 0, isExact: true)])
+        var named =
+            value.places.isEmpty || value.isGlobal
+            ? `Object Code`.Value(isLost: value.isLost, places: value.places)
+            : `Object Code`.Value(places: [`Object Code`.Place(region: region, offset: 0, isExact: true)])
+        named.secretBytes = value.secretBytes
+        return named
     }
 
     private func matters(_ value: `Object Code`.Value, in region: `Object Code`.Region) -> Bool {
@@ -63,7 +67,8 @@ extension `Object Code`.Flow.Passed {
                 if place.isExact {
                     let at = offset &- place.offset & ~7
                     guard demanded.contains(region, at) else { continue }
-                    let value = passed(value, at: at)
+                    var value = passed(value, at: at)
+                    if place.offset & 7 != 0 { value.isSecret = value.isSecret }
                     copy.cells[at] = copy.cells[at]?.joined(value) ?? value
                 } else {
                     let first = max(offset &- place.until &+ 1, place.first &- place.offset)
@@ -124,7 +129,8 @@ extension `Object Code`.Flow.Passed {
     }
 
     func returned(_ value: `Object Code`.Value, from address: UInt64) -> `Object Code`.Value {
-        var copy = `Object Code`.Value(isSecret: value.isSecret, isLost: value.isLost, constant: value.constant, limit: value.limit)
+        var copy = `Object Code`.Value(isLost: value.isLost, constant: value.constant, limit: value.limit)
+        copy.secretBytes = value.secretBytes
         for place in value.places {
             if isKept(place, from: address) { copy.isSecret = true }
             for held in original(place, from: address) { copy.insert(held) }
@@ -151,6 +157,8 @@ extension `Object Code`.Flow.Passed {
                     continue
                 }
                 let place = moved.offset & ~7
+                var value = value
+                if moved.offset != place { value.isSecret = value.isSecret }
                 merged.cells[place] = isReplaced ? value : merged.cells[place]?.joined(value) ?? value
             }
             if let rest {

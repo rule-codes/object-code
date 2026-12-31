@@ -54,7 +54,10 @@ extension `Object Code`.State {
         var value = value
         value.constant = value.constant.map { $0 &+ distance }
         value.limit = `Object Code`.Bound.moved(value.limit, by: distance)
-        if distance != 0 { value.symbol = nil }
+        if distance != 0 {
+            value.symbol = nil
+            value.secretBytes = Self.carried(value.secretBytes)
+        }
         let isHeld = value.bound != nil && (0...`Object Code`.Bound.largest).contains(distance)
         value.least = value.least.flatMap { isHeld ? $0 + distance : nil }
         value.room?.most &+= distance
@@ -62,6 +65,8 @@ extension `Object Code`.State {
         value.places = value.places.map { $0.moved(by: distance) }
         return value
     }
+
+    private static func carried(_ bytes: UInt8) -> UInt8 { bytes | (0 &- bytes) }
 
     static func scaled(_ value: `Object Code`.Value, by factor: Int64) -> `Object Code`.Value {
         guard factor != 1 else { return value }
@@ -196,6 +201,7 @@ extension `Object Code`.State {
             for (offset, cell) in content.cells where offset > place.offset &- 8 && offset < place.until &+ Int64(width) &- 1 {
                 value = value.joined(cell)
             }
+            value.isSecret = value.isSecret
             return isWhole ? value : `Object Code`.Value(isSecret: value.isSecret)
         }
         let first = place.offset & ~7
@@ -203,9 +209,18 @@ extension `Object Code`.State {
         if let rest = content.covers(first) ?? content.covers(place.offset) { value = value.joined(rest) }
         guard !isWhole else { return value }
         let last = (place.offset &+ Int64(width) &- 1) & ~7
-        let isSecret = value.isSecret || content.cells[last]?.isSecret == true || content.covers(last)?.isSecret == true
-        return `Object Code`.Value(isSecret: isSecret, constant: place.offset == first ? value.constant : nil)
+        let next = last == first ? 0 : (content.cells[last]?.secretBytes ?? 0) | (content.covers(last)?.secretBytes ?? 0)
+        var narrow = `Object Code`.Value(constant: place.offset == first ? value.constant : nil)
+        if width <= 8 {
+            let both = UInt32(value.secretBytes) | UInt32(next) << 8
+            narrow.secretBytes = UInt8(truncatingIfNeeded: both >> UInt32(place.offset & 7)) & Self.low(width)
+        } else {
+            narrow.isSecret = value.isSecret || next != 0
+        }
+        return narrow
     }
+
+    private static func low(_ width: Int) -> UInt8 { UInt8(truncatingIfNeeded: (UInt32(1) << UInt32(min(width, 8))) &- 1) }
 
     mutating func write(_ value: `Object Code`.Value, to place: `Object Code`.Place, width: Int, isAlone: Bool) {
         guard place.region != .emptyArray else { return }
@@ -220,14 +235,19 @@ extension `Object Code`.State {
             content.cells[first] = value
             return
         }
+        let stored = width <= 8 ? value.secretBytes & Self.low(width) : value.isSecret ? .max : 0
+        let shifted = UInt32(stored) << UInt32(place.offset & 7)
         for offset in Set([first, (place.offset &+ Int64(width) &- 1) & ~7]) {
             let held = content.cells[offset]
             if width == 8, first == place.offset, isAlone, place.region.isAllocation {
                 content.cells[offset] = held?.joined(value) ?? value
             } else if width == 8, first == place.offset, isAlone, !place.region.isGlobal {
-                content.cells[offset] = value.secret(held?.isSecret == true)
+                var kept = value
+                kept.secretBytes |= held?.secretBytes ?? 0
+                content.cells[offset] = kept
             } else {
-                let narrow = width == 8 ? value : `Object Code`.Value(isSecret: value.isSecret)
+                var narrow = width == 8 ? value : `Object Code`.Value()
+                narrow.secretBytes = UInt8(truncatingIfNeeded: offset == first ? shifted : shifted >> 8)
                 content.cells[offset] = (held ?? `Object Code`.Content.absent(place.region, offset) ?? .open).joined(narrow)
             }
         }

@@ -12,12 +12,15 @@ extension `Object Code`.Content {
     mutating func spread(_ value: `Object Code`.Value, from offset: Int64) {
         let start = min(max(offset, `Object Code`.Place.lowest), `Object Code`.Place.end)
         from = rest == nil ? start : min(from, start)
+        var value = value
+        value.isSecret = value.isSecret
         rest = rest?.joined(value) ?? value
     }
 
     mutating func spread(_ value: `Object Code`.Value, over place: `Object Code`.Place, width: Int, in region: `Object Code`.Region) {
         guard let reach = place.reach, reach <= (region.isAllocation ? 64 : 1024) else { return spread(value, from: place.offset) }
-        let narrow = width == 8 ? value : `Object Code`.Value(isSecret: value.isSecret)
+        var narrow = width == 8 ? value : `Object Code`.Value()
+        narrow.isSecret = value.isSecret
         for offset in stride(from: place.offset & ~7, to: place.until &+ Int64(width) &- 1, by: 8) {
             cells[offset] = (cells[offset] ?? Self.absent(region, offset) ?? .open).joined(narrow)
         }
