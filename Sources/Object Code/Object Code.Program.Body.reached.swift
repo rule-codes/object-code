@@ -17,8 +17,9 @@ extension `Object Code`.Program.Body {
                     let staying = after[instruction.address]?.filter(members.contains), staying.count == 1,
                     !Self.reached(from: [start], along: within, without: instruction.address).contains(where: ends.contains)
                 else { return nil }
-                let kept = inside(target) == staying[0] ? condition : condition.opposite
+                var kept = inside(target) == staying[0] ? condition : condition.opposite
                 var (counter, limit) = (exit.counter, exit.limit)
+                if limit == .zero, kept == .below, (steps[counter.from]?.distance ?? 0) > 0 { kept = .different }
                 if case .held(let location) = limit, steps[location]?.from != location || steps[location]?.distance != 0 {
                     guard kept == .different, counter.distance == 0, steps[counter.from]?.distance == 0,
                         let stepped = exit.other

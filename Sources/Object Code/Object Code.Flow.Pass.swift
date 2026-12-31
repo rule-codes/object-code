@@ -167,11 +167,26 @@ extension `Object Code`.Flow.Pass {
     }
 
     private mutating func address(_ into: `Object Code`.Location, _ source: `Object Code`.Address, at address: UInt64) {
-        if source.scale == 1, let base = source.base, let index = source.index, state[base].room == nil, state[index].room == nil {
-            if !state[base].places.isEmpty { name(index, at: address) }
-            if !state[index].places.isEmpty { name(base, at: address) }
-        }
+        if source.scale == 1, let base = source.base, let index = source.index { nameOffset(base, index, at: address) }
         state[into] = value(of: source)
+    }
+
+    private mutating func nameOffset(_ left: `Object Code`.Location, _ right: `Object Code`.Location, at address: UInt64) {
+        guard state[left].room == nil, state[right].room == nil else { return }
+        if !state[left].places.isEmpty { name(right, at: address) }
+        if !state[right].places.isEmpty { name(left, at: address) }
+    }
+
+    private mutating func difference(_ left: `Object Code`.Location, _ right: `Object Code`.Location, at address: UInt64) -> `Object Code`.Value {
+        let taken = state[right]
+        var floor: `Object Code`.Room?
+        if taken.constant == nil, taken.places.isEmpty, state[left].room == nil, let bound = taken.bound, bound <= `Object Code`.Bound.largest {
+            name(left, at: address)
+            floor = state[left].symbol.map { `Object Code`.Room(symbol: $0, most: bound - 1) }
+        }
+        var value = `Object Code`.State.difference(state[left], state[right])
+        if let floor { value.floor = floor }
+        return value
     }
 
     private func inverted(_ value: `Object Code`.Value) -> `Object Code`.Value {
@@ -254,7 +269,9 @@ extension `Object Code`.Flow.Pass {
             for location in from { for place in state[location].places { value.insert(place) } }
             state[into] = value
 
-        case .sum(let into, let left, let right): state[into] = `Object Code`.State.sum(state[left], state[right])
+        case .sum(let into, let left, let right):
+            nameOffset(left, right, at: address)
+            state[into] = `Object Code`.State.sum(state[left], state[right])
 
         case .difference(let into, let left, let right):
             if let constant = state[left].constant, state[right].constant == nil, (0..<`Object Code`.Bound.largest).contains(constant),
@@ -266,7 +283,7 @@ extension `Object Code`.Flow.Pass {
                     return
                 }
             }
-            state[into] = `Object Code`.State.difference(state[left], state[right])
+            state[into] = difference(left, right, at: address)
 
         case .flip(let into, let from, let mask):
             if state[from].constant == nil, state[from].bound.map({ $0 <= mask + 1 }) ?? false {
@@ -320,7 +337,7 @@ extension `Object Code`.Flow.Pass {
             guard state[into].constant == nil else { return }
             state[into].limit = min(state[into].limit ?? limit, limit)
             if limit <= `Object Code`.Bound.largest {
-                if state[into].places.allSatisfy(\.region.isLoaded) { (state[into].places, state[into].isLost) = ([], false) }
+                if state[into].places.allSatisfy({ $0.region.isLoaded || $0 == $0.movedBack }) { (state[into].places, state[into].isLost) = ([], false) }
                 name(into, at: address)
             }
 

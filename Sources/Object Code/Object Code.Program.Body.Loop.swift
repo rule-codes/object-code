@@ -16,7 +16,12 @@ extension `Object Code`.Program.Body.Loop {
             switch exit.limit {
             case .zero: return Self.countdown(entry[exit.counter.from], by: step.distance, at: exit.counter.distance)
 
-            case .constant(let constant): limit = constant
+            case .constant(let constant):
+                limit = constant
+                if entry[exit.counter.from].constant == nil, step.distance > 0, staying == .different {
+                    isAssumed = true
+                    staying = .below
+                }
 
             case .held(let location):
                 if let constant = entry[location].constant {
@@ -120,17 +125,37 @@ extension `Object Code`.Program.Body.Loop {
             state[location] = value
         }
         for exit in exits {
-            guard case .held(let limit) = exit.limit, entry[limit].constant == nil, let most = Self.most(entry[limit]),
-                Self.most(state[limit]) == most, state[limit].room == entry[limit].room,
-                exit.staying == .different || exit.staying == .below,
+            guard let (most, room) = Self.limit(of: exit, in: state, from: entry), exit.staying == .different || exit.staying == .below,
                 let step = steps[exit.counter.from], step.from == exit.counter.from, step.distance > 0, exit.counter.distance == step.distance,
                 Self.isStart(entry[exit.counter.from], below: most - step.distance, staying: exit.staying)
             else { continue }
             let short = exit.staying == .different ? step.distance : 1
             var value = `Object Code`.Value(isSecret: state[exit.counter.from].isSecret, limit: most - short + 1)
-            value.room = entry[limit].room.map { `Object Code`.Room(symbol: $0.symbol, most: $0.most - short) }
+            value.room = room.map { `Object Code`.Room(symbol: $0.symbol, most: $0.most - short) }
             state[exit.counter.from] = value
         }
         return state
+    }
+
+    private static func limit(
+        of exit: Exit,
+        in state: `Object Code`.State,
+        from entry: `Object Code`.State
+    ) -> (most: Int64, room: `Object Code`.Room?)? {
+        switch exit.limit {
+        case .held(let limit):
+            guard entry[limit].constant == nil, let most = most(entry[limit]), Self.most(state[limit]) == most,
+                state[limit].room == entry[limit].room
+            else { return nil }
+            return (most, entry[limit].room)
+
+        case .constant(let constant):
+            guard entry[exit.counter.from].constant == nil, exit.staying == .different, (0...`Object Code`.Bound.largest).contains(constant) else {
+                return nil
+            }
+            return (constant, nil)
+
+        case .zero: return nil
+        }
     }
 }

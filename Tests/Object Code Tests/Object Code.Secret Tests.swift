@@ -147,6 +147,15 @@ extension `Object Code.Secret Tests`.Test.Unit {
         #expect(leak.findings.contains { $0.kind == .branch })
     }
 
+    @Test(arguments: ["bytes", "words", "tail"])
+    func `the loops that copy what is left of a block write no further than its end`(form: String) throws {
+        let object = `Object Code.Secret Fixture`.tailsELFARM64
+        let repaired = try `Object Code.Secret Tests`.verdict("\(form)_repaired", in: object)
+        #expect(repaired.isClean, "\(repaired.findings)")
+        let leak = try `Object Code.Secret Tests`.verdict("\(form)_leak", in: object)
+        #expect(leak.findings.contains { $0.kind == .branch })
+    }
+
     @Test(arguments: `Object Code.Secret Tests`.loops)
     func `the caller of a function that marks and returns a secret is checked too`(object: [UInt8]) throws {
         #expect(try `Object Code.Secret Tests`.verdict("marked", in: object).escapes)
