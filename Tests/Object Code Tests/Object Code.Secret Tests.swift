@@ -14,6 +14,10 @@ extension `Object Code.Secret Tests` {
         `Object Code.Secret Fixture`.elfAMD64, `Object Code.Secret Fixture`.elfAArch64, `Object Code.Secret Fixture`.machOArm64,
     ]
 
+    static let loops = [
+        `Object Code.Secret Fixture`.loopsELFAMD64, `Object Code.Secret Fixture`.loopsELFAArch64, `Object Code.Secret Fixture`.loopsMachOArm64,
+    ]
+
     static func verdict(_ function: String, in object: [UInt8]) throws -> `Object Code`.Secret.Verdict {
         let verdicts = try `Object Code`.Secret.verdicts(reading: [(label: "fixture.o", bytes: object)])
         return try #require(verdicts.first { $0.function == function || $0.function == "_" + function })
@@ -84,7 +88,36 @@ extension `Object Code.Secret Tests`.Test.Unit {
     }
 }
 
+extension `Object Code.Secret Tests`.Test.Unit {
+    @Test(arguments: `Object Code.Secret Tests`.loops)
+    func `a secret written by a loop reaches as far as the loop's turns, and no further`(object: [UInt8]) throws {
+        for (function, line) in [("nested", 10), ("paired", 12)] {
+            let repaired = try `Object Code.Secret Tests`.verdict(function + "_repaired", in: object)
+            #expect(repaired.isClean, "\(function): \(repaired.findings)")
+            let leak = try `Object Code.Secret Tests`.verdict(function + "_leak", in: object)
+            #expect(leak.findings.map(\.kind) == [.branch], "\(function)")
+            #expect(leak.findings.first?.line?.line == UInt64(line), "\(function)")
+        }
+    }
+
+    @Test(arguments: `Object Code.Secret Tests`.loops)
+    func `the caller of a function that marks and returns a secret is checked too`(object: [UInt8]) throws {
+        #expect(try `Object Code.Secret Tests`.verdict("marked", in: object).escapes)
+        let leak = try `Object Code.Secret Tests`.verdict("caller_leak", in: object)
+        #expect(leak.findings.map(\.kind) == [.branch])
+        #expect(leak.findings.first?.function == leak.function)
+        #expect(leak.marks.isEmpty)
+        #expect(try `Object Code.Secret Tests`.verdict("caller_repaired", in: object).isClean)
+    }
+}
+
 extension `Object Code.Secret Tests`.Test.`Edge Case` {
+    @Test(arguments: `Object Code.Secret Tests`.loops)
+    func `a jump table does not lead back to the entry, so the stack keeps its place`(object: [UInt8]) throws {
+        let verdict = try `Object Code.Secret Tests`.verdict("table_repaired", in: object)
+        #expect(verdict.isClean, "\(verdict.findings)")
+    }
+
     @Test(arguments: `Object Code.Secret Tests`.objects)
     func `a leak inside functions that call each other is found`(object: [UInt8]) throws {
         let verdict = try `Object Code.Secret Tests`.verdict("recursive_leak", in: object)

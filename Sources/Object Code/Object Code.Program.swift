@@ -6,6 +6,7 @@ extension `Object Code` {
         let exports: [String: Entry]
         private var bodies: [Entry: Body] = [:]
         private var inputs: [Entry: Set<Location>?] = [:]
+        private var loops: [Entry: [UInt64: Body.Loop]] = [:]
 
         init(_ images: [Image]) {
             self.images = images
@@ -25,6 +26,28 @@ extension `Object Code`.Program {
         images.enumerated().flatMap { index, image in
             let functions = image.marks.filter { $0.value.contains { !$0.isRelease } }.keys.compactMap(image.unit.function(covering:))
             return Set(functions.filter { $0.name.range(of: Self.mark) == nil }.map(\.start)).sorted().compactMap { start in
+                let entry = Entry(image: index, address: start)
+                return body(entry).map { (entry, $0) }
+            }
+        }
+    }
+
+    func callers(of callees: Set<Entry>) -> [(entry: Entry, body: Body)] {
+        images.enumerated().flatMap { index, image in
+            let callers = image.unit.sites.filter { site in
+                let target: `Object Code`.Target
+                switch site.target {
+                case .indirect: return false
+                case .address(let address): target = .address(address)
+
+                case .symbol(let name, let isLocal):
+                    let local = isLocal ? image.unit.functions.first { $0.name == name }?.start : nil
+                    target = local.map(`Object Code`.Target.address) ?? .symbol(name, 0)
+                }
+                let resolved = resolve(target, from: Entry(image: index, address: site.address))
+                return address(of: resolved.region, offset: resolved.offset).map(callees.contains) ?? false
+            }.map { image.unit.functions[$0.function] }
+            return Set(callers.filter { $0.name.range(of: Self.mark) == nil }.map(\.start)).sorted().compactMap { start in
                 let entry = Entry(image: index, address: start)
                 return body(entry).map { (entry, $0) }
             }
@@ -68,6 +91,13 @@ extension `Object Code`.Program {
 }
 
 extension `Object Code`.Program {
+    func loops(_ entry: Entry, _ body: Body) -> [UInt64: Body.Loop] {
+        if let loops = loops[entry] { return loops }
+        let found = body.loops(isARM: image(of: entry).isARM)
+        loops[entry] = found
+        return found
+    }
+
     func inputs(_ entry: Entry, _ body: Body) -> Set<`Object Code`.Location> {
         let isARM = image(of: entry).isARM
         let all = Set(`Object Code`.Call.Convention.passed(isARM: isARM))

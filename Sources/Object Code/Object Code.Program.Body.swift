@@ -69,6 +69,12 @@ extension `Object Code`.Program.Body {
         if case .address(let address) = target, tails[address] != nil { address } else { nil }
     }
 
+    func landings(isARM: Bool) -> [UInt64] {
+        let stack = `Object Code`.Call.Convention.stack(isARM: isARM)
+        let isPrologue = instructions.first?.effects.contains { $0.writes.contains(stack) } ?? false
+        return leaders.filter { tails[$0] != nil && !(isPrologue && $0 == function.start) }.sorted()
+    }
+
     func isGuard(_ address: UInt64?) -> Bool {
         let end = address.flatMap { tails[$0] }?.first { $0.control != .next }
         return if case .call(.symbol(let name, _))? = end?.control { name.hasSuffix("__stack_chk_fail") } else { false }

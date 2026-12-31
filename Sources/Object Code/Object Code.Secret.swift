@@ -18,6 +18,17 @@ extension `Object Code`.Secret {
             images.append(try `Object Code`.Image(object: object.label, bytes: object.bytes))
         }
         let program = `Object Code`.Program(images)
-        return program.roots.map { `Object Code`.Flow(program, limit: steps, bound: bound).verdict(of: $0.entry, $0.body) }
+        var verdicts: [`Object Code`.Program.Entry: Verdict] = [:]
+        var pending = program.roots
+        while !pending.isEmpty {
+            var escaping: Set<`Object Code`.Program.Entry> = []
+            for (entry, body) in pending {
+                let verdict = `Object Code`.Flow(program, limit: steps, bound: bound).verdict(of: entry, body)
+                verdicts[entry] = verdict
+                if verdict.escapes { escaping.insert(entry) }
+            }
+            pending = program.callers(of: escaping).filter { verdicts[$0.entry] == nil }
+        }
+        return verdicts.sorted { ($0.key.image, $0.key.address) < ($1.key.image, $1.key.address) }.map(\.value)
     }
 }

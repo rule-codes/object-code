@@ -32,6 +32,8 @@ extension `Object Code`.Flow.Pass {
             `Object Code`.Place(region: .frame, offset: 0, isExact: true)
         )
         var states: [UInt64: `Object Code`.State] = [key.entry.address: entry]
+        let loops = flow.program.loops(key.entry, body)
+        var starts: [UInt64: `Object Code`.State] = [:]
         var local = 0
         defer { flow.drop(local, of: key.entry) }
         var pending: Set<UInt64> = [key.entry.address]
@@ -50,7 +52,11 @@ extension `Object Code`.Flow.Pass {
                 isLive = successors == [instruction.next] && !body.leaders.contains(instruction.next)
                 guard !isLive else { continue }
                 for successor in successors where body.tails[successor] != nil {
-                    let next = successors.count == 2 ? refine(for: successor) : state
+                    var next = successors.count == 2 ? refine(for: successor) : state
+                    if let loop = loops[successor] {
+                        if !loop.members.contains(instruction.address), starts[successor]?.join(next, limits: body.limits) == nil { starts[successor] = next }
+                        if let start = starts[successor] { next = loop.bounded(next, from: start) }
+                    }
                     if states[successor]?.join(next, limits: body.limits) ?? true {
                         if states[successor] == nil {
                             states[successor] = next
@@ -121,7 +127,7 @@ extension `Object Code`.Flow.Pass {
             let value = state[location]
             if value.isSecret { report(.branch, at: instruction.address) }
             let isTable = value.places.contains { !$0.isExact && $0.region.isGlobal }
-            if isTable { return body.leaders.sorted() }
+            if isTable { return body.landings(isARM: isARM) }
             if call(value, at: instruction.address, isTail: true) { leave() }
             return []
 

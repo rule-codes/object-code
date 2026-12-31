@@ -1,0 +1,124 @@
+extension `Object Code`.Program.Body {
+    private typealias Steps = [`Object Code`.Location: Loop.Step]
+
+    func loops(isARM: Bool) -> [UInt64: Loop] {
+        let after = Dictionary(uniqueKeysWithValues: instructions.map { ($0.address, successors(of: $0, isARM: isARM)) })
+        var before: [UInt64: [UInt64]] = [:]
+        for (address, successors) in after { for successor in successors { before[successor, default: []].append(address) } }
+        var heads: [UInt64: Set<UInt64>] = [:]
+        for (address, successors) in after { for successor in successors where successor <= address { heads[successor, default: []].insert(address) } }
+        return heads.reduce(into: [:]) { loops, head in
+            let (start, ends) = head
+            guard !Self.reached(from: [function.start], along: after, without: start).contains(where: ends.contains) else { return }
+            let members = Self.reached(from: Array(ends), along: before, without: start).union([start])
+            let within = after.filter { members.contains($0.key) }.mapValues { $0.filter { members.contains($0) && $0 != start } }
+            let (steps, held) = steps(from: start, of: members, to: ends, isARM: isARM)
+            let exits = instructions.filter { members.contains($0.address) }.compactMap { instruction -> Loop.Exit? in
+                guard let exit = held[instruction.address], case .branch(let target, _, let condition?) = instruction.control,
+                    let staying = after[instruction.address]?.filter(members.contains), staying.count == 1,
+                    !Self.reached(from: [start], along: within, without: instruction.address).contains(where: ends.contains)
+                else { return nil }
+                if case .held(let limit) = exit.limit, steps[limit]?.from != limit || steps[limit]?.distance != 0 { return nil }
+                return Loop.Exit(counter: exit.counter, limit: exit.limit, staying: inside(target) == staying[0] ? condition : condition.opposite)
+            }
+            loops[start] = Loop(members: members, steps: steps, exits: exits)
+        }
+    }
+
+    private func successors(of instruction: `Object Code`.Instruction, isARM: Bool) -> [UInt64] {
+        switch instruction.control {
+        case .next, .call, .callValue: [instruction.next]
+        case .jump(let target): [inside(target)].compactMap(\.self)
+        case .branch(let target, _, _): [instruction.next] + [inside(target)].compactMap(\.self)
+        case .jumpValue: landings(isARM: isARM)
+        case .end, .trap: []
+        }
+    }
+
+    private static func reached(from starts: [UInt64], along edges: [UInt64: [UInt64]], without stop: UInt64) -> Set<UInt64> {
+        var found = Set(starts).subtracting([stop])
+        var pending = Array(found)
+        while let address = pending.popLast() {
+            for next in edges[address] ?? [] where next != stop && found.insert(next).inserted { pending.append(next) }
+        }
+        return found
+    }
+
+    private func steps(
+        from start: UInt64,
+        of members: Set<UInt64>,
+        to ends: Set<UInt64>,
+        isARM: Bool
+    ) -> (steps: Steps, exits: [UInt64: (counter: Loop.Step, limit: Loop.Limit)]) {
+        let first = Dictionary(uniqueKeysWithValues: `Object Code`.Location.all.map { ($0, Loop.Step(from: $0, distance: 0, isNarrow: false)) })
+        var entries: [UInt64: Steps] = [start: first]
+        var exits: [UInt64: (counter: Loop.Step, limit: Loop.Limit)] = [:]
+        var last: Steps?
+        var isStable = false
+        while !isStable {
+            isStable = true
+            last = nil
+            exits = [:]
+            for instruction in instructions where members.contains(instruction.address) && leaders.contains(instruction.address) {
+                guard var held = entries[instruction.address] else { continue }
+                var compared: (counter: Loop.Step, limit: Loop.Limit)?
+                for instruction in tails[instruction.address] ?? [] {
+                    for effect in instruction.effects { Self.apply(effect, to: &held, compared: &compared) }
+                    switch instruction.control {
+                    case .call, .callValue:
+                        for location in `Object Code`.Call.Convention.clobbered(isARM: isARM) { held[location] = nil }
+                        compared = nil
+
+                    default: break
+                    }
+                    exits[instruction.address] = compared
+                    let next = successors(of: instruction, isARM: isARM)
+                    if ends.contains(instruction.address), next.contains(start) { last = last?.filter { held[$0.key] == $0.value } ?? held }
+                    guard next == [instruction.next], !leaders.contains(instruction.next) else {
+                        for address in next where members.contains(address) && address != start {
+                            let joined = entries[address]?.filter { held[$0.key] == $0.value } ?? held
+                            guard joined != entries[address] else { continue }
+                            entries[address] = joined
+                            isStable = false
+                        }
+                        break
+                    }
+                }
+            }
+        }
+        return (last ?? [:], exits)
+    }
+
+    private static func apply(_ effect: `Object Code`.Effect, to held: inout Steps, compared: inout (counter: Loop.Step, limit: Loop.Limit)?) {
+        func moved(_ location: `Object Code`.Location, by distance: Int64) -> Loop.Step? {
+            guard var step = held[location] else { return nil }
+            step.distance &+= distance
+            return step
+        }
+        switch effect {
+        case .move(let into, let from): held[into] = held[from]
+        case .offset(let into, let from, let distance): held[into] = moved(from, by: distance)
+
+        case .narrow(let into, let from):
+            held[into] = held[from]
+            held[into]?.isNarrow = true
+
+        case .address(let into, let address):
+            held[into] = address.index == nil && address.target == nil ? address.base.flatMap { moved($0, by: address.displacement) } : nil
+
+        case .choose(let into, let from, _):
+            let steps = Set(from.map { held[$0] })
+            held[into] = steps.count == 1 ? steps.first.flatMap(\.self) : nil
+
+        case .compare(let location, let limit): compared = held[location].map { ($0, .constant(limit)) }
+
+        case .order(let location, let other):
+            compared = held[location].flatMap { step in held[other].flatMap { $0.distance == 0 ? (step, .held($0.from)) : nil } }
+
+        default:
+            if effect.writes.contains(.flags) { compared = nil }
+            for location in effect.writes { held[location] = nil }
+        }
+        held[.zero] = nil
+    }
+}

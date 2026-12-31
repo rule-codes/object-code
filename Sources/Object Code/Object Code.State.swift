@@ -8,7 +8,7 @@ extension `Object Code` {
 extension `Object Code`.State {
     var size: Int { memory.values.reduce(registers.count) { $0 &+ $1.cells.count &+ 1 } }
 
-    private static let open = `Object Code`.Location.all.map { _ in `Object Code`.Value.open }
+    private static let open = `Object Code`.Location.all.map { $0 == .zero ? `Object Code`.Value(constant: 0) : .open }
 
     subscript(location: `Object Code`.Location) -> `Object Code`.Value {
         get { registers[location.index] }
@@ -232,7 +232,7 @@ extension `Object Code`.State {
         }
         var state = previous ?? self
         _ = state.join(self)
-        state.registers = state.registers.map(unbounded)
+        for location in `Object Code`.Location.all { state[location] = unbounded(state[location]) }
         for (region, content) in state.memory {
             var content = content
             content.cells = content.cells.mapValues(unbounded)
