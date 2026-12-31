@@ -310,3 +310,54 @@ extension `Object Code.Image Tests` {
         #expect(graph.functions.map { $0.calls.map(\.target) } == [[.indirect]])
     }
 }
+
+extension `Object Code.Image Tests` {
+    @Test
+    func `a merged function that hands its argument to another is followed to what the first caller passes`() throws {
+        let first: [UInt8] = [0x48, 0x8D, 0x35, 0, 0, 0, 0, 0xE9, 0, 0, 0, 0]
+        let outer: [UInt8] = [0xE8, 1, 0, 0, 0, 0xC3]
+        let inner: [UInt8] = [
+            0x53,
+            0x48, 0x89, 0x34, 0x24,
+            0x48, 0x89, 0x74, 0x24, 0x08,
+            0x48, 0x0F, 0x44, 0xF6,
+            0x85, 0xFF, 0x74, 0x00,
+            0x48, 0x8B, 0x1C, 0x24,
+            0xFF, 0xD3,
+            0xFF, 0xD3,
+            0x5B, 0xC3,
+        ]
+        let bytes = `Object Code.Graph ELF Tests`.object(
+            sections: [
+                .init(name: ".text", flags: 6, bytes: first + outer + inner + [0xC3], relocations: [(3, 4, 2, -4), (8, 2, 4, -4)])
+            ],
+            symbols: [
+                .init(name: "first", info: 0x12, section: 1, size: 12),
+                .init(name: "outerTm", info: 0x02, section: 1, value: 12, size: 6),
+                .init(name: "innerTm", info: 0x02, section: 1, value: 18, size: UInt64(inner.count)),
+                .init(name: "reader", info: 0x02, section: 1, value: 18 + UInt64(inner.count), size: 1),
+            ]
+        )
+        let graph = try `Object Code`.Graph(reading: [(label: "f.o", bytes: bytes)])
+        #expect(graph.functions.map(\.name) == ["first", "outerTm", "innerTm", "reader"])
+        let passed = graph.functions.map { $0.calls.filter(\.isPassed).map(\.target) }
+        #expect(passed == [[], [.function(3)], [.function(3), .function(3)], []])
+    }
+
+    @Test
+    func `the async function pointers of a function are calls in the order of their addresses`() throws {
+        let code: [UInt8] = [0x48, 0x8D, 0x3D, 0, 0, 0, 0, 0x48, 0x8D, 0x35, 0, 0, 0, 0, 0xE8, 0, 0, 0, 0, 0xC3]
+        let bytes = `Object Code.Graph ELF Tests`.object(
+            sections: [.init(name: ".text", flags: 6, bytes: code, relocations: [(3, 2, 2, -4), (10, 3, 2, -4), (15, 4, 4, -4)])],
+            symbols: [
+                .init(name: "f", info: 0x12, section: 1, size: UInt64(code.count)),
+                .init(name: "$s1a5firstyyYaFTu", info: 0x10, section: 0),
+                .init(name: "$s1a6secondyyYaFTu", info: 0x10, section: 0),
+                .init(name: "swift_task_alloc", info: 0x10, section: 0),
+            ]
+        )
+        let graph = try `Object Code`.Graph(reading: [(label: "f.o", bytes: bytes)])
+        let targets = graph.functions.map { $0.calls.map(\.target) }
+        #expect(targets == [[.external("swift_task_alloc"), .external("$s1a5firstyyYaF"), .external("$s1a6secondyyYaF")]])
+    }
+}
