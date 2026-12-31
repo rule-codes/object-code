@@ -311,6 +311,7 @@ extension `Object Code`.Flow.Pass {
             }
 
         case .compare(let location, let limit): compared = (location, limit)
+        case .test: break
 
         case .order(let location, let other):
             ordered = (location, other)

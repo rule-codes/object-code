@@ -120,6 +120,15 @@ extension `Object Code.Secret Tests`.Test.Unit {
         #expect(leak.findings.contains { $0.kind == .branch })
     }
 
+    @Test(arguments: ["counted", "resumed", "strided"])
+    func `a loop left by counting down, at a held limit or below one writes as far as its last turn`(function: String) throws {
+        let object = `Object Code.Secret Fixture`.exitsELFAMD64
+        let repaired = try `Object Code.Secret Tests`.verdict(function + "_repaired", in: object)
+        #expect(repaired.isClean, "\(repaired.findings)")
+        let leak = try `Object Code.Secret Tests`.verdict(function + "_leak", in: object)
+        #expect(leak.findings.contains { $0.kind == .branch })
+    }
+
     @Test(arguments: `Object Code.Secret Tests`.loops)
     func `the caller of a function that marks and returns a secret is checked too`(object: [UInt8]) throws {
         #expect(try `Object Code.Secret Tests`.verdict("marked", in: object).escapes)

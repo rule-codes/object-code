@@ -45,6 +45,7 @@ extension `Object Code`.Program.Body {
                 instructions.lazy.flatMap(\.effects).compactMap { effect in
                     switch effect {
                     case .compare(_, let limit): limit
+                    case .bound(_, let limit) where limit <= `Object Code`.Bound.largest: limit
                     case .constant(_, let value) where (16...`Object Code`.Bound.largest).contains(value) && value & (value - 1) == 0: value + 1
                     default: nil
                     }

@@ -12,7 +12,10 @@ extension `Object Code`.Program.Body.Loop {
             guard let step = steps[exit.counter.from], step.distance != 0 else { return nil }
             let limit: Int64
             var staying = exit.staying
+            var isAssumed = false
             switch exit.limit {
+            case .zero: return Self.countdown(entry[exit.counter.from], by: step.distance, at: exit.counter.distance)
+
             case .constant(let constant): limit = constant
 
             case .held(let location):
@@ -22,6 +25,7 @@ extension `Object Code`.Program.Body.Loop {
                     guard let most = Self.most(entry[location]), step.distance > 0, staying == .different || staying == .below else {
                         return nil
                     }
+                    isAssumed = staying == .different
                     limit = most
                     staying = .below
                 }
@@ -29,12 +33,17 @@ extension `Object Code`.Program.Body.Loop {
             let start = entry[exit.counter.from]
             return Self.turns(
                 from: start.constant.map { $0 &+ exit.counter.distance },
-                isPositive: start.limit != nil && exit.counter.distance >= 0,
+                isPositive: (isAssumed || start.limit != nil) && exit.counter.distance >= 0,
                 by: step.distance,
                 to: limit,
                 staying: staying
             )
         }.min()
+    }
+
+    private static func countdown(_ start: `Object Code`.Value, by step: Int64, at distance: Int64) -> Int64? {
+        guard step == -1, let bound = start.bound, bound <= `Object Code`.Bound.largest else { return nil }
+        return max(bound &- 1 &+ distance, 0) &+ 1
     }
 
     private static func most(_ limit: `Object Code`.Value) -> Int64? {
@@ -64,6 +73,12 @@ extension `Object Code`.Program.Body.Loop {
         }
     }
 
+    private static func isStart(_ start: `Object Code`.Value, below most: Int64, staying: `Object Code`.Condition) -> Bool {
+        guard most >= 0 else { return false }
+        if let constant = start.constant { return (0...most).contains(constant) }
+        return staying == .different && start.places.isEmpty
+    }
+
     func bounded(_ state: `Object Code`.State, from entry: `Object Code`.State) -> `Object Code`.State {
         guard let turns = turns(from: entry) else { return state }
         var state = state
@@ -88,10 +103,11 @@ extension `Object Code`.Program.Body.Loop {
                 Self.most(state[limit]) == most, state[limit].room == entry[limit].room,
                 exit.staying == .different || exit.staying == .below,
                 let step = steps[exit.counter.from], step.from == exit.counter.from, step.distance > 0, exit.counter.distance == step.distance,
-                let start = entry[exit.counter.from].constant, start >= 0, start <= most - step.distance
+                Self.isStart(entry[exit.counter.from], below: most - step.distance, staying: exit.staying)
             else { continue }
-            var value = `Object Code`.Value(isSecret: state[exit.counter.from].isSecret, limit: most - step.distance + 1)
-            value.room = entry[limit].room.map { `Object Code`.Room(symbol: $0.symbol, most: $0.most - step.distance) }
+            let short = exit.staying == .different ? step.distance : 1
+            var value = `Object Code`.Value(isSecret: state[exit.counter.from].isSecret, limit: most - short + 1)
+            value.room = entry[limit].room.map { `Object Code`.Room(symbol: $0.symbol, most: $0.most - short) }
             state[exit.counter.from] = value
         }
         return state

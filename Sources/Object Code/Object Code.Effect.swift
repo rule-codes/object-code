@@ -16,6 +16,7 @@ extension `Object Code` {
         case bound(Location, Int64)
         case compare(Location, Int64)
         case order(Location, Location)
+        case test(Location)
         case choose(Location, [Location], by: [Location])
         case select(Location, Location, when: `Object Code`.Condition?)
         case flip(Location, Location, Int64)
@@ -30,7 +31,7 @@ extension `Object Code` {
 extension `Object Code`.Effect {
     var reads: [`Object Code`.Location] {
         switch self {
-        case .constant, .bound, .compare, .order: []
+        case .constant, .bound, .compare, .order, .test: []
 
         case .move(_, let from), .offset(_, let from, _), .narrow(_, let from), .byte(_, let from), .insert(_, let from), .scale(_, let from, _), .extent(_, let from, _),
             .extend(_, let from, _, _):
@@ -55,7 +56,7 @@ extension `Object Code`.Effect {
             [into]
 
         case .load(let into, _, _): into
-        case .store, .time, .unknown, .bound, .compare, .order: []
+        case .store, .time, .unknown, .bound, .compare, .order, .test: []
         }
     }
 }

@@ -584,6 +584,7 @@ extension `Object Code`.Decoder.AMD64 {
             effects.append(!isByte && size >= 4 ? .offset(.other, value, selector == 0 ? 1 : -1) : .mix(.other, [value]))
             effects.append(.mix(.flags, [value]))
             write(.other, isByte: isByte)
+            if selector == 1, place == nil, !isByte, size >= 4 { effects.append(.test(value)) }
 
         case 2, 3: control = .callValue(whole())
         case 4, 5: control = .jumpValue(whole())

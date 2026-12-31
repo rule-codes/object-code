@@ -26,6 +26,7 @@ extension `Object Code`.Program.Body {
                     else { return nil }
                     (counter, limit) = (stepped, .held(counter.from))
                 }
+                guard limit != .zero || kept == .different else { return nil }
                 return Loop.Exit(counter: counter, limit: limit, staying: kept)
             }
             loops[start] = Loop(members: members, steps: steps, exits: exits)
@@ -121,6 +122,8 @@ extension `Object Code`.Program.Body {
             held[into] = steps.count == 1 ? steps.first.flatMap(\.self) : nil
 
         case .compare(let location, let limit): compared = held[location].map { ($0, .constant(limit), nil) }
+
+        case .test(let location): compared = held[location].map { ($0, .zero, nil) }
 
         case .order(let location, let other):
             compared = held[location].flatMap { step in
