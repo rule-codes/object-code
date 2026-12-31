@@ -45,6 +45,14 @@ extension `Object Code`.Condition {
         }
     }
 
+    func least(against limit: Int64) -> Int64? {
+        switch self {
+        case .atLeast: limit
+        case .above: limit < .max ? limit + 1 : nil
+        case .below, .atMost, .equal, .different: nil
+        }
+    }
+
     func bound(against limit: Int64, isLoop: Bool) -> Int64? {
         switch self {
         case .below: limit

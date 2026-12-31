@@ -50,7 +50,7 @@ extension `Object Code`.Flow.Pass {
                 for mark in image.marks[instruction.address] ?? [] { apply(mark, at: instruction.address) }
                 for effect in instruction.effects { apply(effect, at: instruction.address) }
                 refined = [:]
-                let successors = follow(instruction)
+                let successors = follow(instruction, loops: loops)
                 isLive = successors == [instruction.next] && !body.leaders.contains(instruction.next)
                 guard !isLive else { continue }
                 for successor in successors where body.tails[successor] != nil {
@@ -81,8 +81,8 @@ extension `Object Code`.Flow.Pass {
     private func refine(for successor: UInt64) -> `Object Code`.State {
         guard let (location, condition, limit, isLoop) = refined[successor], state[location].constant == nil else { return state }
         var next = state
-        if condition == .atLeast, (0...`Object Code`.Bound.largest).contains(limit) {
-            next[location].least = max(next[location].least ?? limit, limit)
+        if let least = condition.least(against: limit), (0...`Object Code`.Bound.largest).contains(least) {
+            next[location].least = max(next[location].least ?? least, least)
         }
         guard let bound = condition.bound(against: limit, isLoop: isLoop), bound > 0, bound <= `Object Code`.Bound.largest else {
             return next
@@ -96,7 +96,10 @@ extension `Object Code`.Flow.Pass {
         if result.exit == nil { result.exit = exit } else { _ = result.exit?.join(exit) }
     }
 
-    private mutating func follow(_ instruction: `Object Code`.Instruction) -> [UInt64] {
+    private mutating func follow(
+        _ instruction: `Object Code`.Instruction,
+        loops: [UInt64: `Object Code`.Program.Body.Loop]
+    ) -> [UInt64] {
         switch instruction.control {
         case .next: return [instruction.next]
 
@@ -113,8 +116,10 @@ extension `Object Code`.Flow.Pass {
             }
             if let inside {
                 if let compared, let condition {
-                    refined[inside] = (compared.location, condition, compared.limit, inside <= instruction.address)
-                    refined[instruction.next] = (compared.location, condition.opposite, compared.limit, false)
+                    for (successor, kept) in [(inside, condition), (instruction.next, condition.opposite)] {
+                        let isLoop = loops[successor]?.members.contains(instruction.address) == true
+                        refined[successor] = (compared.location, kept, compared.limit, isLoop)
+                    }
                 }
                 return [instruction.next, inside]
             }
