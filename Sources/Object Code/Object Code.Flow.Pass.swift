@@ -258,7 +258,14 @@ extension `Object Code`.Flow.Pass {
             state[location].isSecret = !mark.isRelease
         } else {
             if state[location].places.isEmpty { report(.unknown(.pointer), at: address) }
-            for place in state[location].places { state.expose(place, isSecret: !mark.isRelease) }
+            let count = mark.isRelease ? nil : mark.count.flatMap { state[.general($0)].bound }
+            for place in state[location].places {
+                if let count, place.isExact, (1...`Object Code`.State.counted).contains(count) {
+                    state.mark(place, count: count - 1)
+                } else {
+                    state.expose(place, isSecret: !mark.isRelease)
+                }
+            }
         }
     }
 

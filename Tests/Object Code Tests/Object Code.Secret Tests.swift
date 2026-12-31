@@ -164,6 +164,15 @@ extension `Object Code.Secret Tests`.Test.Unit {
         #expect(leak.findings.map(\.kind) == [.branch])
     }
 
+    @Test(arguments: [`Object Code.Secret Fixture`.countedELFAMD64, `Object Code.Secret Fixture`.countedELFARM64])
+    func `a mark that says its length reaches no byte beyond it`(object: [UInt8]) throws {
+        let repaired = try `Object Code.Secret Tests`.verdict("counted_repaired", in: object)
+        #expect(repaired.isClean, "\(repaired.findings)")
+        #expect(repaired.marks.count == 1)
+        let leak = try `Object Code.Secret Tests`.verdict("counted_leak", in: object)
+        #expect(leak.findings.map(\.kind) == [.branch])
+    }
+
     @Test(arguments: `Object Code.Secret Tests`.loops)
     func `the caller of a function that marks and returns a secret is checked too`(object: [UInt8]) throws {
         #expect(try `Object Code.Secret Tests`.verdict("marked", in: object).escapes)

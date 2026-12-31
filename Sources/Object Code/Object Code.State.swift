@@ -253,6 +253,19 @@ extension `Object Code`.State {
         }
     }
 
+    static let counted: Int64 = 1024
+
+    mutating func mark(_ place: `Object Code`.Place, count: Int64) {
+        var content = memory[place.region] ?? `Object Code`.Content()
+        let end = place.offset &+ count
+        for first in stride(from: place.offset & ~7, to: end, by: 8) {
+            var cell = content.cells[first] ?? `Object Code`.Content.absent(place.region, first) ?? .open
+            for byte in 0..<8 where first &+ Int64(byte) >= place.offset && first &+ Int64(byte) < end { cell.secretBytes |= 1 << byte }
+            content.cells[first] = cell
+        }
+        memory[place.region] = content
+    }
+
     mutating func expose(_ place: `Object Code`.Place, isSecret: Bool) {
         var content = memory[place.region] ?? `Object Code`.Content()
         if isSecret {

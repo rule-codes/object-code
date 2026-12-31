@@ -34,9 +34,15 @@ extension `Object Code`.Image {
 
     private static func marks(_ bytes: [UInt8], at address: (Int) -> UInt64?) -> [UInt64: [`Object Code`.Secret.Mark]] {
         var marks: [UInt64: [`Object Code`.Secret.Mark]] = [:]
-        for (field, mark) in `Object Code`.Secret.Mark.read(bytes) {
+        for (field, record) in `Object Code`.Secret.Mark.read(bytes) {
             guard let place = address(field) else { continue }
-            marks[place, default: []].append(mark)
+            switch record {
+            case .mark(let mark): marks[place, default: []].append(mark)
+
+            case .count(let register):
+                guard let last = marks[place]?.indices.last else { continue }
+                marks[place]?[last].count = register
+            }
         }
         return marks
     }

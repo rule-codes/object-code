@@ -3,16 +3,17 @@ extension `Object Code`.Secret {
         let isRelease: Bool
         let isWord: Bool
         let register: Int
+        var count: Int?
     }
 }
 
 extension `Object Code`.Secret.Mark {
-    static func read(_ bytes: [UInt8]) -> [(field: Int, mark: Self)] {
-        var marks: [(field: Int, mark: Self)] = []
+    static func read(_ bytes: [UInt8]) -> [(field: Int, record: Record)] {
+        var marks: [(field: Int, record: Record)] = []
         var rest = bytes[...]
         while rest.count > 8 {
             let text = rest.dropFirst(8).prefix { $0 != 0 }
-            if let mark = Self(String(decoding: text, as: UTF8.self)) { marks.append((rest.startIndex, mark)) }
+            if let record = Record(String(decoding: text, as: UTF8.self)) { marks.append((rest.startIndex, record)) }
             rest = rest.dropFirst(8).dropFirst(text.count).dropFirst()
         }
         return marks
@@ -20,7 +21,7 @@ extension `Object Code`.Secret.Mark {
 
     init?(_ text: String) {
         let parts = text.split(separator: " ")
-        guard parts.count == 2, let register = Self.register(parts[1]) else { return nil }
+        guard parts.count == 2, let register = Self.index(of: parts[1]) else { return nil }
         switch parts[0] {
         case "mark-word": self.init(isRelease: false, isWord: true, register: register)
         case "mark-bytes": self.init(isRelease: false, isWord: false, register: register)
@@ -30,7 +31,7 @@ extension `Object Code`.Secret.Mark {
         }
     }
 
-    private static func register(_ name: Substring) -> Int? {
+    static func index(of name: Substring) -> Int? {
         if name.hasPrefix("%") { return names.firstIndex(of: String(name.dropFirst())) }
         guard name.hasPrefix("x"), let register = Int(name.dropFirst()), (0...30).contains(register) else { return nil }
         return register
