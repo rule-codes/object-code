@@ -58,6 +58,7 @@ extension `Object Code`.State {
         let isHeld = value.bound != nil && (0...`Object Code`.Bound.largest).contains(distance)
         value.least = value.least.flatMap { isHeld ? $0 + distance : nil }
         value.room?.most &+= distance
+        value.floor?.most &-= distance
         value.places = value.places.map { $0.moved(by: distance) }
         return value
     }
@@ -97,6 +98,10 @@ extension `Object Code`.State {
             value.limit = ended.limit
             return value
         }
+        if let floor = floor(left, right) ?? floor(right, left) {
+            value.floor = floor
+            return value
+        }
         let bases = bases(left, right)
         let distance = left.places.isEmpty ? left.bound : right.places.isEmpty ? right.bound : nil
         let symbol = left.places.isEmpty ? left.symbol : right.places.isEmpty ? right.symbol : nil
@@ -105,6 +110,10 @@ extension `Object Code`.State {
         }
         if bases.isEmpty { value.limit = `Object Code`.Bound.sum(left.bound, right.bound) }
         return value
+    }
+
+    private static func floor(_ negated: `Object Code`.Value, _ added: `Object Code`.Value) -> `Object Code`.Room? {
+        added.places.isEmpty && added.bound != nil ? negated.floor : nil
     }
 
     private static func ended(_ named: `Object Code`.Value, _ other: `Object Code`.Value) -> `Object Code`.Value? {
@@ -126,6 +135,7 @@ extension `Object Code`.State {
         rename { value in
             if value.symbol == symbol { value.symbol = nil }
             if value.room?.symbol == symbol { value.room = nil }
+            if value.floor?.symbol == symbol { value.floor = nil }
             for index in value.places.indices where value.places[index].symbol == symbol { value.places[index].symbol = nil }
         }
     }
@@ -135,6 +145,7 @@ extension `Object Code`.State {
         state.rename { value in
             value.symbol = nil
             value.room = nil
+            value.floor = nil
             for index in value.places.indices { value.places[index].symbol = nil }
         }
         return state
@@ -297,6 +308,7 @@ extension `Object Code`.State {
             value.least = nil
             value.symbol = nil
             value.room = nil
+            value.floor = nil
             return value
         }
         var state = previous ?? self

@@ -8,6 +8,7 @@ extension `Object Code` {
         var least: Int64?
         var symbol: `Object Code`.Symbol?
         var room: `Object Code`.Room?
+        var floor: `Object Code`.Room?
         var places: [Place] = []
     }
 }
@@ -47,6 +48,7 @@ extension `Object Code`.Value {
         if least != other.least { value.least = nil }
         if symbol != other.symbol { value.symbol = nil }
         if room != other.room { value.room = nil }
+        if floor != other.floor { value.floor = nil }
         if value.isLost { value.places = [] }
         for place in other.places { value.insert(place) }
         return value

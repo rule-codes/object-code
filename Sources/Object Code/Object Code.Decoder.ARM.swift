@@ -83,14 +83,18 @@ extension `Object Code`.Decoder.ARM {
                 effects.append(.narrow(into, .scratch))
             }
             if setsFlags, isSubtraction, into == .zero { effects.append(.compare(pointer(5), value)) }
+            if setsFlags, isWide, into != .zero { effects.append(.test(into)) }
 
         case 0b100:
             let isTest = bits(29, 2) == 3
             if isTest { effects.append(.mix(.flags, [general(5)])) }
             let into = isTest ? general(0) : pointer(0)
-            effects.append(isWide && bits(29, 2) != 2 ? .mask(into, [general(5)]) : .mix(into, [general(5)]))
-            let isLowMask = bits(16, 6) == 0 && bits(22, 1) == bits(31, 1) && bits(10, 6) < 16 && (isWide || bits(10, 6) < 32)
-            if bits(29, 2) == 0, isLowMask { effects.append(.bound(into, 1 << Int64(bits(10, 6) + 1))) }
+            if bits(29, 2) == 2, let mask, mask > 0, mask & (mask &+ 1) == 0 {
+                effects.append(.flip(into, general(5), mask))
+            } else {
+                effects.append(isWide && bits(29, 2) != 2 ? .mask(into, [general(5)]) : .mix(into, [general(5)]))
+            }
+            if bits(29, 2) == 0 || isTest, let mask, mask < `Object Code`.Bound.largest { effects.append(.bound(into, mask + 1)) }
 
         case 0b101:
             let value = Int64(bits(5, 16)) << Int64(16 * bits(21, 2))
@@ -106,6 +110,15 @@ extension `Object Code`.Decoder.ARM {
         default:
             effects.append(.mix(general(0), [general(5), general(16)]))
         }
+    }
+
+    private var mask: Int64? {
+        let (rotation, last, size) = (bits(16, 6), bits(10, 6), isWide ? 64 : 32)
+        guard bits(22, 1) == bits(31, 1), rotation < size, last < size - 1 else { return nil }
+        let ones = UInt64(1) << (last + 1) &- 1
+        let turned = rotation == 0 ? ones : ones >> rotation | ones << (size - rotation)
+        let value = isWide ? turned : turned & 0xFFFF_FFFF
+        return Int64(exactly: value)
     }
 
     private mutating func bitfield() {
@@ -166,6 +179,8 @@ extension `Object Code`.Decoder.ARM {
                 effects.append(.move(general(0), general(16)))
             } else if operation == 1, bits(5, 5) == 31, bits(10, 6) == 0, bits(21, 1) == 0 {
                 effects.append(.narrow(general(0), general(16)))
+            } else if operation == 1, bits(5, 5) == 31, bits(10, 6) == 0, bits(22, 2) == 0, isWide {
+                effects.append(.invert(general(0), general(16)))
             } else if operation == 2, bits(21, 1) == 0, inputs[0] == inputs[1], bits(10, 6) == 0 {
                 effects.append(.constant(general(0), 0))
             } else {
@@ -205,7 +220,14 @@ extension `Object Code`.Decoder.ARM {
 
         case (1, 0b1010, 0b100):
             let isPlain = isWide && bits(30, 1) == 0 && bits(10, 1) == 0
-            effects.append(isPlain ? .choose(general(0), inputs, by: [.flags]) : .mix(general(0), inputs + [.flags]))
+            let condition = `Object Code`.Condition(aarch64: bits(12, 4))
+            if isPlain, let condition, general(0) == inputs[1] {
+                effects.append(.select(general(0), inputs[0], when: condition))
+            } else if isPlain, let condition, general(0) == inputs[0] {
+                effects.append(.select(general(0), inputs[1], when: condition.opposite))
+            } else {
+                effects.append(isPlain ? .choose(general(0), inputs, by: [.flags]) : .mix(general(0), inputs + [.flags]))
+            }
 
         case (1, 0b1010, 0b110):
             if bits(30, 1) == 1 {

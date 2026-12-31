@@ -42,8 +42,22 @@ extension `Object Code`.Program.Body.Loop {
     }
 
     private static func countdown(_ start: `Object Code`.Value, by step: Int64, at distance: Int64) -> Int64? {
-        guard step == -1, let bound = start.bound, bound <= `Object Code`.Bound.largest else { return nil }
-        return max(bound &- 1 &+ distance, 0) &+ 1
+        if step > 0 {
+            guard let floor = start.floor, (0...`Object Code`.Bound.largest).contains(floor.most) else { return nil }
+            return max(floor.most / step, 1)
+        }
+        guard let bound = start.bound, bound <= `Object Code`.Bound.largest, step >= -`Object Code`.Bound.largest else { return nil }
+        if let constant = start.constant, !(constant &+ distance).isMultiple(of: step) { return nil }
+        return max(bound &- 1 &+ distance, 0) / -step &+ 1
+    }
+
+    private func ending(of step: Step, from entry: `Object Code`.State) -> `Object Code`.Room? {
+        exits.lazy.compactMap { exit -> `Object Code`.Room? in
+            guard exit.limit == .zero, steps[exit.counter.from]?.distance == step.distance, step.distance > 0,
+                let floor = entry[exit.counter.from].floor, floor.most >= step.distance
+            else { return nil }
+            return `Object Code`.Room(symbol: floor.symbol, most: floor.most - step.distance)
+        }.first
     }
 
     private static func most(_ limit: `Object Code`.Value) -> Int64? {
@@ -88,7 +102,14 @@ extension `Object Code`.Program.Body.Loop {
             let start = entry[location]
             var value = `Object Code`.Value(isSecret: state[location].isSecret || start.isSecret, isLost: start.isLost)
             if !start.places.isEmpty, !step.isNarrow {
-                for place in start.places { value.insert(place.moved(by: min(span, 0)).moved(within: Int64(span.magnitude) &+ 1)) }
+                let ending = ending(of: step, from: entry)
+                for place in start.places {
+                    if let ending, place.symbol == ending.symbol {
+                        value.insert(place.ending(at: ending.most))
+                    } else {
+                        value.insert(place.moved(by: min(span, 0)).moved(within: Int64(span.magnitude) &+ 1))
+                    }
+                }
             } else if start.places.isEmpty, let bound = start.bound, span >= 0 || (start.constant ?? 0) &+ span >= 0 {
                 let end = bound &+ max(span, 0)
                 guard end <= `Object Code`.Bound.largest else { continue }

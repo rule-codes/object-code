@@ -174,6 +174,12 @@ extension `Object Code`.Flow.Pass {
         state[into] = value(of: source)
     }
 
+    private func inverted(_ value: `Object Code`.Value) -> `Object Code`.Value {
+        var inverted = `Object Code`.Value(isSecret: value.isSecret)
+        inverted.floor = value.room.map { `Object Code`.Room(symbol: $0.symbol, most: $0.most + 1) }
+        return inverted
+    }
+
     private mutating func select(
         _ into: `Object Code`.Location,
         _ from: `Object Code`.Location,
@@ -272,6 +278,8 @@ extension `Object Code`.Flow.Pass {
             }
             state[into] = `Object Code`.Value(isSecret: isSecret([from]))
 
+        case .invert(let into, let from): state[into] = inverted(state[from])
+
         case .select(let into, let from, let condition): select(into, from, when: condition)
 
         case .mix(let into, let from):
@@ -280,6 +288,7 @@ extension `Object Code`.Flow.Pass {
         case .narrow(let into, let from):
             var value = state[from]
             if value.bound == nil { value.least = nil }
+            value.floor = nil
             value.places = []
             value.isLost = false
             if let constant = value.constant, constant < 0 || constant > 0xFFFF_FFFF { value.constant = nil }
