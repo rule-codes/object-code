@@ -4,6 +4,7 @@ extension `Object Code` {
         private(set) var offset: Int64
         var isExact: Bool
         var reach: Int64?
+        var symbol: `Object Code`.Symbol?
     }
 }
 
@@ -14,7 +15,7 @@ extension `Object Code`.Place {
 
     init(region: `Object Code`.Region, offset: Int64, isExact: Bool) {
         let isHeld = offset.magnitude < Self.end.magnitude
-        self.init(region: region, offset: isHeld ? offset : Self.lowest, isExact: isExact && isHeld, reach: nil)
+        self.init(region: region, offset: isHeld ? offset : Self.lowest, isExact: isExact && isHeld, reach: nil, symbol: nil)
     }
 
     var isEndless: Bool { region == .frame && !isExact && reach == nil }
@@ -25,7 +26,7 @@ extension `Object Code`.Place {
         let isBehind = !isExact && reach == nil && offset >= Self.elements
         let target = isBehind ? max(offset &+ distance, Self.elements) : offset &+ distance
         var place = Self(region: region, offset: target, isExact: isExact)
-        if place.offset == target { place.reach = reach }
+        if place.offset == target { (place.reach, place.symbol) = (reach, symbol) }
         return place
     }
 
@@ -33,6 +34,19 @@ extension `Object Code`.Place {
         var place = self
         place.reach = isExact ? bound : `Object Code`.Bound.sum(reach, bound)
         place.isExact = false
+        place.symbol = nil
+        return place
+    }
+
+    func named(_ symbol: `Object Code`.Symbol, within bound: Int64?) -> Self {
+        var place = moved(within: bound)
+        if isExact { place.symbol = symbol }
+        return place
+    }
+
+    func ending(at most: Int64) -> Self {
+        var place = self
+        (place.reach, place.symbol, place.isExact) = (most + 1, nil, false)
         return place
     }
 
@@ -44,6 +58,7 @@ extension `Object Code`.Place {
         guard self != other else { return self }
         var place = self
         place.isExact = false
+        if symbol != other.symbol { place.symbol = nil }
         if isExact || other.offset >= offset {
             place.offset = min(offset, other.offset)
             let held = until &- place.offset

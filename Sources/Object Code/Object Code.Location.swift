@@ -1,5 +1,5 @@
 extension `Object Code` {
-    internal struct Location: Hashable {
+    internal struct Location: Sendable, Hashable {
         let index: Int
 
         private init(index: Int) {

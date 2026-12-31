@@ -18,8 +18,15 @@ extension `Object Code`.Program.Body {
                     let staying = after[instruction.address]?.filter(members.contains), staying.count == 1,
                     !Self.reached(from: [start], along: within, without: instruction.address).contains(where: ends.contains)
                 else { return nil }
-                if case .held(let limit) = exit.limit, steps[limit]?.from != limit || steps[limit]?.distance != 0 { return nil }
-                return Loop.Exit(counter: exit.counter, limit: exit.limit, staying: inside(target) == staying[0] ? condition : condition.opposite)
+                let kept = inside(target) == staying[0] ? condition : condition.opposite
+                var (counter, limit) = (exit.counter, exit.limit)
+                if case .held(let location) = limit, steps[location]?.from != location || steps[location]?.distance != 0 {
+                    guard kept == .different, counter.distance == 0, steps[counter.from]?.distance == 0,
+                        let stepped = exit.other
+                    else { return nil }
+                    (counter, limit) = (stepped, .held(counter.from))
+                }
+                return Loop.Exit(counter: counter, limit: limit, staying: kept)
             }
             loops[start] = Loop(members: members, steps: steps, exits: exits)
         }
@@ -49,10 +56,10 @@ extension `Object Code`.Program.Body {
         of members: Set<UInt64>,
         to ends: Set<UInt64>,
         isARM: Bool
-    ) -> (steps: Steps, exits: [UInt64: (counter: Loop.Step, limit: Loop.Limit)]) {
+    ) -> (steps: Steps, exits: [UInt64: (counter: Loop.Step, limit: Loop.Limit, other: Loop.Step?)]) {
         let first = Dictionary(uniqueKeysWithValues: `Object Code`.Location.all.map { ($0, Loop.Step(from: $0, distance: 0, isNarrow: false)) })
         var entries: [UInt64: Steps] = [start: first]
-        var exits: [UInt64: (counter: Loop.Step, limit: Loop.Limit)] = [:]
+        var exits: [UInt64: (counter: Loop.Step, limit: Loop.Limit, other: Loop.Step?)] = [:]
         var last: Steps?
         var isStable = false
         while !isStable {
@@ -61,7 +68,7 @@ extension `Object Code`.Program.Body {
             exits = [:]
             for instruction in instructions where members.contains(instruction.address) && leaders.contains(instruction.address) {
                 guard var held = entries[instruction.address] else { continue }
-                var compared: (counter: Loop.Step, limit: Loop.Limit)?
+                var compared: (counter: Loop.Step, limit: Loop.Limit, other: Loop.Step?)?
                 for instruction in tails[instruction.address] ?? [] {
                     for effect in instruction.effects { Self.apply(effect, to: &held, compared: &compared) }
                     switch instruction.control {
@@ -89,7 +96,7 @@ extension `Object Code`.Program.Body {
         return (last ?? [:], exits)
     }
 
-    private static func apply(_ effect: `Object Code`.Effect, to held: inout Steps, compared: inout (counter: Loop.Step, limit: Loop.Limit)?) {
+    private static func apply(_ effect: `Object Code`.Effect, to held: inout Steps, compared: inout (counter: Loop.Step, limit: Loop.Limit, other: Loop.Step?)?) {
         func moved(_ location: `Object Code`.Location, by distance: Int64) -> Loop.Step? {
             guard var step = held[location] else { return nil }
             step.distance &+= distance
@@ -106,14 +113,19 @@ extension `Object Code`.Program.Body {
         case .address(let into, let address):
             held[into] = address.index == nil && address.target == nil ? address.base.flatMap { moved($0, by: address.displacement) } : nil
 
+        case .select(let into, let from, _):
+            if held[into] != held[from] { held[into] = nil }
+
         case .choose(let into, let from, _):
             let steps = Set(from.map { held[$0] })
             held[into] = steps.count == 1 ? steps.first.flatMap(\.self) : nil
 
-        case .compare(let location, let limit): compared = held[location].map { ($0, .constant(limit)) }
+        case .compare(let location, let limit): compared = held[location].map { ($0, .constant(limit), nil) }
 
         case .order(let location, let other):
-            compared = held[location].flatMap { step in held[other].flatMap { $0.distance == 0 ? (step, .held($0.from)) : nil } }
+            compared = held[location].flatMap { step in
+                held[other].map { (step, .held($0.from), $0) }
+            }
 
         default:
             if effect.writes.contains(.flags) { compared = nil }

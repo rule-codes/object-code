@@ -100,6 +100,17 @@ extension `Object Code.Secret Tests`.Test.Unit {
         }
     }
 
+    @Test
+    func `a copy whose limit is a sum of two values that limit each other ends where they end together`() throws {
+        let object = `Object Code.Secret Fixture`.boundsELFAMD64
+        let repaired = try `Object Code.Secret Tests`.verdict("copied_repaired", in: object)
+        #expect(repaired.isClean, "\(repaired.findings)")
+        for function in ["copied_leak", "copied_far"] {
+            let leak = try `Object Code.Secret Tests`.verdict(function, in: object)
+            #expect(leak.findings.contains { $0.kind == .branch }, "\(function)")
+        }
+    }
+
     @Test(arguments: `Object Code.Secret Tests`.loops)
     func `the caller of a function that marks and returns a secret is checked too`(object: [UInt8]) throws {
         #expect(try `Object Code.Secret Tests`.verdict("marked", in: object).escapes)

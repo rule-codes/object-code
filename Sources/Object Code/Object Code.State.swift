@@ -54,6 +54,10 @@ extension `Object Code`.State {
         var value = value
         value.constant = value.constant.map { $0 &+ distance }
         value.limit = `Object Code`.Bound.moved(value.limit, by: distance)
+        if distance != 0 { value.symbol = nil }
+        let isHeld = value.bound != nil && (0...`Object Code`.Bound.largest).contains(distance)
+        value.least = value.least.flatMap { isHeld ? $0 + distance : nil }
+        value.room?.most &+= distance
         value.places = value.places.map { $0.moved(by: distance) }
         return value
     }
@@ -88,11 +92,69 @@ extension `Object Code`.State {
         if let distance = left.constant { return offset(right, by: distance).secret(left.isSecret) }
         let isLost = (left.isLost && right.places.isEmpty) || (right.isLost && left.places.isEmpty)
         var value = `Object Code`.Value(isSecret: left.isSecret || right.isSecret, isLost: isLost)
+        if let ended = ended(left, right) ?? ended(right, left) {
+            value.places = ended.places
+            value.limit = ended.limit
+            return value
+        }
         let bases = bases(left, right)
         let distance = left.places.isEmpty ? left.bound : right.places.isEmpty ? right.bound : nil
-        for place in bases { value.insert(place.moved(within: distance)) }
+        let symbol = left.places.isEmpty ? left.symbol : right.places.isEmpty ? right.symbol : nil
+        for place in bases {
+            value.insert(symbol.map { place.named($0, within: distance) } ?? place.moved(within: distance))
+        }
         if bases.isEmpty { value.limit = `Object Code`.Bound.sum(left.bound, right.bound) }
         return value
+    }
+
+    private static func ended(_ named: `Object Code`.Value, _ other: `Object Code`.Value) -> `Object Code`.Value? {
+        guard let room = other.room, other.places.isEmpty, (0...`Object Code`.Bound.largest).contains(room.most) else { return nil }
+        if named.places.isEmpty {
+            return named.symbol == room.symbol ? `Object Code`.Value(limit: room.most + 1) : nil
+        }
+        guard named.places.allSatisfy({ $0.symbol == room.symbol }) else { return nil }
+        return `Object Code`.Value(places: named.places.map { $0.ending(at: room.most) })
+    }
+
+    static func rest(_ constant: Int64, _ taken: `Object Code`.Value, secret isSecret: Bool) -> `Object Code`.Value {
+        var value = `Object Code`.Value(isSecret: isSecret, limit: constant + 1)
+        value.room = taken.symbol.map { `Object Code`.Room(symbol: $0, most: constant) }
+        return value
+    }
+
+    mutating func forget(_ symbol: `Object Code`.Symbol) {
+        rename { value in
+            if value.symbol == symbol { value.symbol = nil }
+            if value.room?.symbol == symbol { value.room = nil }
+            for index in value.places.indices where value.places[index].symbol == symbol { value.places[index].symbol = nil }
+        }
+    }
+
+    func unnamed() -> Self {
+        var state = self
+        state.rename { value in
+            value.symbol = nil
+            value.room = nil
+            for index in value.places.indices { value.places[index].symbol = nil }
+        }
+        return state
+    }
+
+    private mutating func rename(_ change: (inout `Object Code`.Value) -> Void) {
+        for index in registers.indices { change(&registers[index]) }
+        for (region, content) in memory {
+            var content = content
+            content.cells = content.cells.mapValues { value in
+                var value = value
+                change(&value)
+                return value
+            }
+            if var rest = content.rest {
+                change(&rest)
+                content.rest = rest
+            }
+            memory[region] = content
+        }
     }
 
     private static func bases(_ left: `Object Code`.Value, _ right: `Object Code`.Value) -> [`Object Code`.Place] {
@@ -104,6 +166,10 @@ extension `Object Code`.State {
     static func difference(_ left: `Object Code`.Value, _ right: `Object Code`.Value) -> `Object Code`.Value {
         if let distance = right.constant { return offset(left, by: 0 &- distance).secret(right.isSecret) }
         var value = `Object Code`.Value(isSecret: left.isSecret || right.isSecret, isLost: left.isLost)
+        if left.places.isEmpty, right.places.isEmpty, let room = left.room, let least = left.least, let taken = right.bound, taken - 1 <= least {
+            value.room = room
+            value.limit = room.most >= 0 && room.most < `Object Code`.Bound.largest ? room.most + 1 : nil
+        }
         for place in left.places { value.insert(place.movedBack) }
         return value
     }
@@ -218,7 +284,7 @@ extension `Object Code`.State {
             state.memory[region] = content
             pending += content.cells.values.flatMap { $0.places.map(\.region) } + (content.rest?.places.map(\.region) ?? [])
         }
-        return state
+        return state.unnamed()
     }
 }
 
@@ -228,6 +294,9 @@ extension `Object Code`.State {
             var value = value
             value.constant = nil
             value.limit = nil
+            value.least = nil
+            value.symbol = nil
+            value.room = nil
             return value
         }
         var state = previous ?? self

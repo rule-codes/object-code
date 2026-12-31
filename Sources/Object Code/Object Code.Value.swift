@@ -5,6 +5,9 @@ extension `Object Code` {
         var isClearBelow = false
         var constant: Int64?
         var limit: Int64?
+        var least: Int64?
+        var symbol: `Object Code`.Symbol?
+        var room: `Object Code`.Room?
         var places: [Place] = []
     }
 }
@@ -41,6 +44,9 @@ extension `Object Code`.Value {
             value.constant = nil
             value.limit = `Object Code`.Bound.grown(bound, other.bound, limits: limits)
         }
+        if least != other.least { value.least = nil }
+        if symbol != other.symbol { value.symbol = nil }
+        if room != other.room { value.room = nil }
         if value.isLost { value.places = [] }
         for place in other.places { value.insert(place) }
         return value

@@ -38,7 +38,8 @@ extension `Object Code`.Flow {
         holders[entry]?.values -= values
     }
 
-    func key(_ entry: `Object Code`.Program.Entry, _ state: `Object Code`.State) -> Key {
+    func key(_ entry: `Object Code`.Program.Entry, _ given: `Object Code`.State) -> Key {
+        let state = given.unnamed()
         let holdsSecret = state.registers.contains(where: \.isSecret) || state.memory.values.contains(where: \.isSecret)
         let widening = Widening(entry: entry, holdsSecret: holdsSecret)
         if let held = widened[widening] {

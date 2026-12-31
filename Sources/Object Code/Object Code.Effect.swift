@@ -17,6 +17,8 @@ extension `Object Code` {
         case compare(Location, Int64)
         case order(Location, Location)
         case choose(Location, [Location], by: [Location])
+        case select(Location, Location, when: `Object Code`.Condition?)
+        case flip(Location, Location, Int64)
         case address(Location, Address)
         case load([Location], Address, width: Int)
         case store([Location], Address, width: Int)
@@ -37,6 +39,8 @@ extension `Object Code`.Effect {
         case .mask(_, let from), .mix(_, let from), .time(let from), .unknown(let from): from
         case .sum(_, let left, let right), .difference(_, let left, let right): [left, right]
         case .choose(_, let from, let conditions): from + conditions
+        case .select(let into, let from, _): [into, from, .flags]
+        case .flip(_, let from, _): [from]
         case .address(_, let address), .load(_, let address, _): address.locations
         case .store(let from, let address, _): from + address.locations
         }
@@ -46,7 +50,8 @@ extension `Object Code`.Effect {
         switch self {
         case .constant(let into, _), .move(let into, _), .offset(let into, _, _), .mask(let into, _), .sum(let into, _, _),
             .difference(let into, _, _), .narrow(let into, _), .byte(let into, _), .insert(let into, _), .scale(let into, _, _), .extent(let into, _, _),
-            .extend(let into, _, _, _), .mix(let into, _), .choose(let into, _, _), .address(let into, _):
+            .extend(let into, _, _, _), .mix(let into, _), .choose(let into, _, _), .address(let into, _),
+            .select(let into, _, _), .flip(let into, _, _):
             [into]
 
         case .load(let into, _, _): into

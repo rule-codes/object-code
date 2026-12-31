@@ -29,6 +29,9 @@ extension `Object Code`.Program.Body.Holding {
         case .narrow(let into, let from): registers[into] = registers[from].flatMap { if case .entry = $0 { $0 } else { nil } }
         case .sum(let into, let left, let right): registers[into] = Self.landing(registers[left], registers[right])
 
+        case .select(let into, let from, _):
+            if registers[into] != registers[from] { registers[into] = nil }
+
         case .choose(let into, let from, _):
             let held = from.map { registers[$0] }
             registers[into] = held.dropFirst().allSatisfy { $0 == held.first } ? held.first.flatMap(\.self) : nil

@@ -11,12 +11,20 @@ extension `Object Code`.Program.Body.Loop {
         exits.lazy.compactMap { exit -> Int64? in
             guard let step = steps[exit.counter.from], step.distance != 0 else { return nil }
             let limit: Int64
+            var staying = exit.staying
             switch exit.limit {
             case .constant(let constant): limit = constant
 
             case .held(let location):
-                guard let constant = entry[location].constant else { return nil }
-                limit = constant
+                if let constant = entry[location].constant {
+                    limit = constant
+                } else {
+                    guard let room = entry[location].room, step.distance > 0, staying == .different || staying == .below else {
+                        return nil
+                    }
+                    limit = room.most
+                    staying = .below
+                }
             }
             let start = entry[exit.counter.from]
             return Self.turns(
@@ -24,7 +32,7 @@ extension `Object Code`.Program.Body.Loop {
                 isPositive: start.limit != nil && exit.counter.distance >= 0,
                 by: step.distance,
                 to: limit,
-                staying: exit.staying
+                staying: staying
             )
         }.min()
     }
@@ -70,6 +78,16 @@ extension `Object Code`.Program.Body.Loop {
                 continue
             }
             state[location] = value
+        }
+        for exit in exits {
+            guard case .held(let limit) = exit.limit, let room = entry[limit].room, state[limit].room == room,
+                exit.staying == .different || exit.staying == .below,
+                let step = steps[exit.counter.from], step.from == exit.counter.from, step.distance > 0, exit.counter.distance == step.distance,
+                let start = entry[exit.counter.from].constant, start >= 0, start <= room.most - step.distance
+            else { continue }
+            var value = `Object Code`.Value(isSecret: state[exit.counter.from].isSecret, limit: room.most - step.distance + 1)
+            value.room = `Object Code`.Room(symbol: room.symbol, most: room.most - step.distance)
+            state[exit.counter.from] = value
         }
         return state
     }

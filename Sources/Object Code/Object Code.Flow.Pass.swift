@@ -11,6 +11,7 @@ extension `Object Code`.Flow {
         var state: `Object Code`.State
         var result = Summary()
         var compared: (location: `Object Code`.Location, limit: Int64)?
+        var ordered: (left: `Object Code`.Location, right: `Object Code`.Location)?
         var refined: [UInt64: (location: `Object Code`.Location, condition: `Object Code`.Condition, limit: Int64, isLoop: Bool)] = [:]
 
         init(flow: `Object Code`.Flow, key: Key, body: `Object Code`.Program.Body, depth: Int) {
@@ -42,6 +43,7 @@ extension `Object Code`.Flow.Pass {
             pending.remove(start)
             state = held
             compared = nil
+            ordered = nil
             var isLive = true
             while isLive, flow.steps < flow.limit, !flow.isFull, let instruction = rest.popFirst() {
                 flow.steps += 1
@@ -77,11 +79,14 @@ extension `Object Code`.Flow.Pass {
     }
 
     private func refine(for successor: UInt64) -> `Object Code`.State {
-        guard let (location, condition, limit, isLoop) = refined[successor],
-            let bound = condition.bound(against: limit, isLoop: isLoop), bound > 0, bound <= `Object Code`.Bound.largest,
-            state[location].constant == nil
-        else { return state }
+        guard let (location, condition, limit, isLoop) = refined[successor], state[location].constant == nil else { return state }
         var next = state
+        if condition == .atLeast, (0...`Object Code`.Bound.largest).contains(limit) {
+            next[location].least = max(next[location].least ?? limit, limit)
+        }
+        guard let bound = condition.bound(against: limit, isLoop: isLoop), bound > 0, bound <= `Object Code`.Bound.largest else {
+            return next
+        }
         next[location].limit = min(next[location].limit ?? bound, bound)
         return next
     }
@@ -148,6 +153,46 @@ extension `Object Code`.Flow.Pass {
 
     private func value(of address: `Object Code`.Address) -> `Object Code`.Value { state.places(of: address, resolve: place) }
 
+    private mutating func name(_ location: `Object Code`.Location, at address: UInt64) {
+        let value = state[location]
+        guard value.symbol == nil, value.constant == nil, value.places.isEmpty, value.limit != nil else { return }
+        let symbol = `Object Code`.Symbol(address: address, location: location)
+        state.forget(symbol)
+        state[location].symbol = symbol
+    }
+
+    private mutating func address(_ into: `Object Code`.Location, _ source: `Object Code`.Address, at address: UInt64) {
+        if source.scale == 1, let base = source.base, let index = source.index, state[base].room == nil, state[index].room == nil {
+            if !state[base].places.isEmpty { name(index, at: address) }
+            if !state[index].places.isEmpty { name(base, at: address) }
+        }
+        state[into] = value(of: source)
+    }
+
+    private mutating func select(
+        _ into: `Object Code`.Location,
+        _ from: `Object Code`.Location,
+        when condition: `Object Code`.Condition?
+    ) {
+        let (held, given) = (state[into], state[from])
+        let isSecret = state[.flags].isSecret
+        let isSmaller: Bool =
+            switch condition {
+            case .below, .atMost: ordered.map { $0.left == from && $0.right == into } ?? false
+            case .above, .atLeast: ordered.map { $0.left == into && $0.right == from } ?? false
+            default: false
+            }
+        let bounded = [held, given].filter { $0.places.isEmpty && $0.bound != nil }
+        guard isSmaller, !bounded.isEmpty else {
+            state[into] = held.joined(given).secret(isSecret)
+            return
+        }
+        var value = `Object Code`.Value(isSecret: held.isSecret || given.isSecret || isSecret)
+        value.limit = bounded.lazy.compactMap(\.bound).min()
+        value.room = bounded.lazy.compactMap(\.room).first
+        state[into] = value
+    }
+
     private mutating func apply(_ mark: `Object Code`.Secret.Mark, at address: UInt64) {
         let location = `Object Code`.Location.general(mark.register)
         if mark.isRelease {
@@ -177,6 +222,9 @@ extension `Object Code`.Flow.Pass {
 
     private mutating func apply(_ effect: `Object Code`.Effect, at address: UInt64) {
         if let location = compared?.location, effect.writes.contains(location) || effect.writes.contains(.flags) { compared = nil }
+        if let held = ordered, effect.writes.contains(.flags) || effect.writes.contains(held.left) || effect.writes.contains(held.right) {
+            if case .select = effect {} else { ordered = nil }
+        }
         switch effect {
         case .constant(let into, let value): state[into] = `Object Code`.Value(constant: value)
         case .move(let into, let from): state[into] = state[from]
@@ -188,13 +236,37 @@ extension `Object Code`.Flow.Pass {
             state[into] = value
 
         case .sum(let into, let left, let right): state[into] = `Object Code`.State.sum(state[left], state[right])
-        case .difference(let into, let left, let right): state[into] = `Object Code`.State.difference(state[left], state[right])
+
+        case .difference(let into, let left, let right):
+            if let constant = state[left].constant, state[right].constant == nil, (0..<`Object Code`.Bound.largest).contains(constant),
+                state[right].bound.map({ $0 <= constant + 1 }) ?? false
+            {
+                name(right, at: address)
+                if state[right].symbol != nil {
+                    state[into] = `Object Code`.State.rest(constant, state[right], secret: isSecret([left, right]))
+                    return
+                }
+            }
+            state[into] = `Object Code`.State.difference(state[left], state[right])
+
+        case .flip(let into, let from, let mask):
+            if state[from].constant == nil, state[from].bound.map({ $0 <= mask + 1 }) ?? false {
+                name(from, at: address)
+                if state[from].symbol != nil {
+                    state[into] = `Object Code`.State.rest(mask, state[from], secret: isSecret([from]))
+                    return
+                }
+            }
+            state[into] = `Object Code`.Value(isSecret: isSecret([from]))
+
+        case .select(let into, let from, let condition): select(into, from, when: condition)
 
         case .mix(let into, let from):
             state[into] = `Object Code`.Value(isSecret: isSecret(from))
 
         case .narrow(let into, let from):
             var value = state[from]
+            if value.bound == nil { value.least = nil }
             value.places = []
             value.isLost = false
             if let constant = value.constant, constant < 0 || constant > 0xFFFF_FFFF { value.constant = nil }
@@ -225,15 +297,22 @@ extension `Object Code`.Flow.Pass {
         case .bound(let into, let limit):
             guard state[into].constant == nil else { return }
             state[into].limit = min(state[into].limit ?? limit, limit)
+            if limit <= `Object Code`.Bound.largest {
+                if state[into].places.allSatisfy(\.region.isLoaded) { (state[into].places, state[into].isLost) = ([], false) }
+                name(into, at: address)
+            }
 
         case .compare(let location, let limit): compared = (location, limit)
-        case .order(let location, let other): if let limit = state[other].constant { compared = (location, limit) }
+
+        case .order(let location, let other):
+            ordered = (location, other)
+            if let limit = state[other].constant { compared = (location, limit) }
 
         case .choose(let into, let from, let conditions):
             let value = from.reduce(`Object Code`.Value?.none) { $0?.joined(state[$1]) ?? state[$1] }
             if let value { state[into] = value.secret(isSecret(conditions)) }
 
-        case .address(let into, let address): state[into] = value(of: address)
+        case .address(let into, let source): self.address(into, source, at: address)
         case .load(let into, let place, let width): load(into, value(of: place), width: width, at: address)
         case .store(let from, let place, let width): store(from, value(of: place), width: width, at: address)
         case .time(let inputs): if isSecret(inputs) { report(.time, at: address) }

@@ -43,7 +43,11 @@ extension `Object Code`.Program.Body {
             isComplete: at >= function.end,
             limits: Set(
                 instructions.lazy.flatMap(\.effects).compactMap { effect in
-                    if case .compare(_, let limit) = effect { limit } else { nil }
+                    switch effect {
+                    case .compare(_, let limit): limit
+                    case .constant(_, let value) where (16...`Object Code`.Bound.largest).contains(value) && value & (value - 1) == 0: value + 1
+                    default: nil
+                    }
                 }
             ).sorted()
         )
