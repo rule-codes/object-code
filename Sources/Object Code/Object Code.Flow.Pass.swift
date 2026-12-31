@@ -177,6 +177,27 @@ extension `Object Code`.Flow.Pass {
         if !state[right].places.isEmpty { name(left, at: address) }
     }
 
+    private mutating func add(
+        _ into: `Object Code`.Location,
+        _ left: `Object Code`.Location,
+        _ right: `Object Code`.Location,
+        at address: UInt64
+    ) {
+        nameOffset(left, right, at: address)
+        let zero = [(left, right), (right, left)].first { index, base in
+            state[index].constant == 0 && state[index].places.isEmpty && !state[base].places.isEmpty
+                && state[base].places.allSatisfy { $0.isExact && $0.symbol == nil }
+        }?.0
+        let symbol = zero.map { `Object Code`.Symbol(address: address, location: $0) }
+        if let zero, let symbol {
+            state.forget(symbol)
+            state[zero].symbol = symbol
+        }
+        var value = `Object Code`.State.sum(state[left], state[right])
+        if let symbol { value.places = value.places.map { $0.named(symbol, within: 1) } }
+        state[into] = value
+    }
+
     private mutating func difference(_ left: `Object Code`.Location, _ right: `Object Code`.Location, at address: UInt64) -> `Object Code`.Value {
         let taken = state[right]
         var floor: `Object Code`.Room?
@@ -269,9 +290,7 @@ extension `Object Code`.Flow.Pass {
             for location in from { for place in state[location].places { value.insert(place) } }
             state[into] = value
 
-        case .sum(let into, let left, let right):
-            nameOffset(left, right, at: address)
-            state[into] = `Object Code`.State.sum(state[left], state[right])
+        case .sum(let into, let left, let right): add(into, left, right, at: address)
 
         case .difference(let into, let left, let right):
             if let constant = state[left].constant, state[right].constant == nil, (0..<`Object Code`.Bound.largest).contains(constant),
