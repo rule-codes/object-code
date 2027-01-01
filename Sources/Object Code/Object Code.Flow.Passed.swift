@@ -4,6 +4,7 @@ extension `Object Code`.Flow {
         private let caller: `Object Code`.State
         private let interesting: Set<`Object Code`.Region>
         private let stack: Int64?
+        private let origins = Origins()
         private(set) var demands: [(place: `Object Code`.Place, width: Int64)] = []
     }
 }
@@ -105,9 +106,20 @@ extension `Object Code`.Flow.Passed {
         case .section, .symbol: return [place]
 
         case .loaded(let parent, let offset):
-            let places = words(at: offset, of: parent, from: address).flatMap { caller.read($0, width: 8).places }
-            return places.map(moved) + (place.region.isDeepest ? further(from: places) : [])
+            let held = origins.held[place.region] ?? origin(of: place.region, at: offset, in: parent, from: address)
+            origins.held[place.region] = held
+            return held.places.map(moved) + held.further
         }
+    }
+
+    private func origin(
+        of region: `Object Code`.Region,
+        at offset: Int64,
+        in parent: `Object Code`.Region,
+        from address: UInt64
+    ) -> (places: [`Object Code`.Place], further: [`Object Code`.Place]) {
+        let places = words(at: offset, of: parent, from: address).flatMap { caller.read($0, width: 8).places }
+        return (places, region.isDeepest ? further(from: places) : [])
     }
 
     private func further(from places: [`Object Code`.Place]) -> [`Object Code`.Place] {
