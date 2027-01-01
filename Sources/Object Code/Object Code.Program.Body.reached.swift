@@ -10,9 +10,14 @@ extension `Object Code`.Program.Body {
             let (start, ends) = head
             guard !Self.reached(from: [function.start], along: after, without: start).contains(where: ends.contains) else { return }
             let members = Self.reached(from: Array(ends), along: before, without: start).union([start])
-            let within = after.filter { members.contains($0.key) }.mapValues { $0.filter { members.contains($0) && $0 != start } }
+            let ordered = members.sorted()
+            let within = Dictionary(
+                uniqueKeysWithValues: ordered.compactMap { member in
+                    after[member].map { (member, $0.filter { members.contains($0) && $0 != start }) }
+                }
+            )
             let (steps, held) = steps(from: start, of: members, to: ends, isARM: isARM)
-            let exits = instructions.filter { members.contains($0.address) }.compactMap { instruction -> Loop.Exit? in
+            let exits = ordered.compactMap { tails[$0]?.first }.compactMap { instruction -> Loop.Exit? in
                 guard let exit = held[instruction.address], case .branch(let target, _, let condition?) = instruction.control,
                     let staying = after[instruction.address]?.filter(members.contains), staying.count == 1,
                     !Self.reached(from: [start], along: within, without: instruction.address).contains(where: ends.contains)
