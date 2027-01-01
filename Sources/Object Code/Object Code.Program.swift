@@ -153,7 +153,7 @@ extension `Object Code`.Program {
         }
         for effect in instruction.effects.reversed() {
             held.subtract(effect.writes)
-            held.formUnion(isSaving(effect, isARM: isARM) ? [] : effect.reads)
+            held.formUnion(isSaving(effect, in: body, isARM: isARM) ? [] : effect.reads)
         }
         for mark in image(of: entry).marks[instruction.address] ?? [] where mark.isRelease || !mark.isWord {
             held.insert(.general(mark.register))
@@ -161,8 +161,10 @@ extension `Object Code`.Program {
         return held
     }
 
-    private func isSaving(_ effect: `Object Code`.Effect, isARM: Bool) -> Bool {
-        guard case .store(let from, let place, _) = effect, place.base == `Object Code`.Call.Convention.stack(isARM: isARM) else { return false }
-        return from == [isARM ? .general(20) : .general(13)] && (isARM || place.displacement == 0)
+    private func isSaving(_ effect: `Object Code`.Effect, in body: Body, isARM: Bool) -> Bool {
+        let stack = `Object Code`.Call.Convention.stack(isARM: isARM)
+        guard case .store(let from, let place, _) = effect, place.base == stack else { return false }
+        guard isARM else { return from == [.general(13)] && place.displacement == 0 }
+        return from == [.general(20)] && !body.isRead(slot: place.displacement, from: stack, beyond: .general(20))
     }
 }

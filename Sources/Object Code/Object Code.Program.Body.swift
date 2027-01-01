@@ -70,6 +70,15 @@ extension `Object Code`.Program.Body {
         return `Object Code`.Decoder.ARM.instruction(word, at: address, relocation: image.relocations[address])
     }
 
+    func isRead(slot displacement: Int64, from stack: `Object Code`.Location, beyond register: `Object Code`.Location) -> Bool {
+        instructions.contains { instruction in
+            instruction.effects.contains { effect in
+                guard case .load(let into, let address, _) = effect else { return false }
+                return address.base == stack && address.index == nil && address.displacement == displacement && into != [register]
+            }
+        }
+    }
+
     func inside(_ target: `Object Code`.Target) -> UInt64? {
         if case .address(let address) = target, tails[address] != nil { address } else { nil }
     }

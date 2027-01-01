@@ -189,6 +189,14 @@ extension `Object Code.Secret Tests`.Test.Unit {
         #expect(leak.findings.map(\.kind) == [.branch])
     }
 
+    @Test(arguments: [`Object Code.Secret Fixture`.contextELFAMD64, `Object Code.Secret Fixture`.contextELFARM64])
+    func `a function that keeps its context on the stack writes through it`(object: [UInt8]) throws {
+        let repaired = try `Object Code.Secret Tests`.verdict("context_repaired", in: object)
+        #expect(repaired.isClean, "\(repaired.findings)")
+        let leak = try `Object Code.Secret Tests`.verdict("context_leak", in: object)
+        #expect(leak.findings.map(\.kind) == [.branch])
+    }
+
     @Test(arguments: `Object Code.Secret Tests`.loops)
     func `the caller of a function that marks and returns a secret is checked too`(object: [UInt8]) throws {
         #expect(try `Object Code.Secret Tests`.verdict("marked", in: object).escapes)
