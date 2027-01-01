@@ -10,6 +10,7 @@ extension `Object Code` {
 
 extension `Object Code`.Place {
     static let elements: Int64 = 32
+    static let listed: Int64 = 128
     static let lowest = Int64.min / 4
     static let end = Int64.max / 4 + 1
 
@@ -64,7 +65,12 @@ extension `Object Code`.Place {
         var place = self
         place.isExact = false
         if symbol != other.symbol { place.symbol = nil }
-        if isExact || other.offset >= offset {
+        let low = min(offset, other.offset)
+        let covered = max(until, other.until) &- low
+        if region.isGiven, covered <= Self.listed {
+            place.offset = low
+            place.reach = covered
+        } else if isExact || other.offset >= offset {
             place.offset = min(offset, other.offset)
             let held = until &- place.offset
             let given = other.until &- place.offset

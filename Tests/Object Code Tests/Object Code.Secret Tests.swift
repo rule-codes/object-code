@@ -164,6 +164,22 @@ extension `Object Code.Secret Tests`.Test.Unit {
         #expect(leak.findings.map(\.kind) == [.branch])
     }
 
+    @Test(arguments: [`Object Code.Secret Fixture`.reusedELFAMD64, `Object Code.Secret Fixture`.reusedELFARM64])
+    func `a byte written over a secret on the stack is public and its neighbour is not`(object: [UInt8]) throws {
+        let repaired = try `Object Code.Secret Tests`.verdict("reused_repaired", in: object)
+        #expect(repaired.isClean, "\(repaired.findings)")
+        let leak = try `Object Code.Secret Tests`.verdict("reused_leak", in: object)
+        #expect(leak.findings.map(\.kind) == [.branch])
+    }
+
+    @Test(arguments: [`Object Code.Secret Fixture`.reusedELFAMD64, `Object Code.Secret Fixture`.reusedELFARM64])
+    func `a read through one of several pointers reaches no word beyond the last`(object: [UInt8]) throws {
+        let repaired = try `Object Code.Secret Tests`.verdict("chosen_repaired", in: object)
+        #expect(repaired.isClean, "\(repaired.findings)")
+        let leak = try `Object Code.Secret Tests`.verdict("chosen_leak", in: object)
+        #expect(leak.findings.map(\.kind) == [.branch])
+    }
+
     @Test(arguments: [`Object Code.Secret Fixture`.countedELFAMD64, `Object Code.Secret Fixture`.countedELFARM64])
     func `a mark that says its length reaches no byte beyond it`(object: [UInt8]) throws {
         let repaired = try `Object Code.Secret Tests`.verdict("counted_repaired", in: object)

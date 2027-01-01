@@ -252,7 +252,13 @@ extension `Object Code`.State {
             } else {
                 var narrow = width == 8 ? value : `Object Code`.Value()
                 narrow.secretBytes = UInt8(truncatingIfNeeded: offset == first ? shifted : shifted >> 8)
-                content.cells[offset] = (held ?? `Object Code`.Content.absent(place.region, offset) ?? .open).joined(narrow)
+                var merged = (held ?? `Object Code`.Content.absent(place.region, offset) ?? .open).joined(narrow)
+                if width < 4, isAlone, place.region == .frame, let held {
+                    let covered = UInt32(Self.low(width)) << UInt32(place.offset & 7)
+                    let overwritten = UInt8(truncatingIfNeeded: offset == first ? covered : covered >> 8)
+                    merged.secretBytes = held.secretBytes & ~overwritten | narrow.secretBytes
+                }
+                content.cells[offset] = merged
             }
         }
     }
