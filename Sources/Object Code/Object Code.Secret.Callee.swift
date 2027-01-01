@@ -8,6 +8,7 @@ extension `Object Code`.Secret {
         case reallocation
         case copy(countsBytes: Bool)
         case comparison
+        case spawn
         case unknown
     }
 }
@@ -29,6 +30,11 @@ extension `Object Code`.Secret.Callee {
         case .second: return [given.second]
         case .reallocation: return [given.first, given.second]
         case .copy, .comparison: return [given.first, given.second, given.third]
+
+        case .spawn:
+            let task = `Object Code`.Call.Convention.task(isARM: isARM)
+            return [task.body, task.captures, task.result]
+
         case .unknown: return nil
         }
     }
@@ -54,6 +60,7 @@ extension `Object Code`.Secret.Callee {
             "$ss27_allocateUninitializedArrayySayxG_BptBwlF",
         ] { table[name] = .allocation }
         table["realloc"] = .reallocation
+        for name in ["swift_asyncLet_begin", "swift_asyncLet_start"] { table[name] = .spawn }
         for name in ["memcpy", "memmove", "__memcpy_chk", "__memmove_chk", "_memcpy_chk", "_memmove_chk"] {
             table[name] = .copy(countsBytes: true)
         }

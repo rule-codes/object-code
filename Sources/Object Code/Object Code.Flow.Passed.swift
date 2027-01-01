@@ -4,21 +4,30 @@ extension `Object Code`.Flow {
         private let caller: `Object Code`.State
         private let interesting: Set<`Object Code`.Region>
         private let stack: Int64?
+        private let leads: (`Object Code`.Place) -> Bool
         private let origins = Origins()
         private(set) var demands: [(place: `Object Code`.Place, width: Int64)] = []
     }
 }
 
 extension `Object Code`.Flow.Passed {
-    init(_ caller: `Object Code`.State, arguments: [`Object Code`.Location], error: `Object Code`.Location, demanded: `Object Code`.Flow.Demand, stack: Int64?) {
+    init(
+        _ caller: `Object Code`.State,
+        arguments: [`Object Code`.Location],
+        error: `Object Code`.Location,
+        demanded: `Object Code`.Flow.Demand,
+        stack: Int64?,
+        leads: @escaping (`Object Code`.Place) -> Bool
+    ) {
         self.caller = caller
         self.stack = stack
-        interesting = caller.regionsReachingSecret
+        self.leads = leads
+        interesting = caller.regions { $0.isSecret || $0.places.contains(where: leads) }
         var pending: [(region: `Object Code`.Region, places: [`Object Code`.Place])] = []
         for location in arguments {
             let value = caller[location]
-            state[location] = Self.named(value, .entry(location))
-            if !value.isGlobal, !value.places.isEmpty { pending.append((.entry(location), value.places)) }
+            state[location] = named(value, .entry(location))
+            if !isKept(value), !value.places.isEmpty { pending.append((.entry(location), value.places)) }
         }
         if let stack, demanded.spans[.frame] != nil {
             pending.append((.frame, [`Object Code`.Place(region: .frame, offset: stack, isExact: true)]))
@@ -36,9 +45,13 @@ extension `Object Code`.Flow.Passed {
         }
     }
 
-    private static func named(_ value: `Object Code`.Value, _ region: `Object Code`.Region) -> `Object Code`.Value {
+    private func isKept(_ value: `Object Code`.Value) -> Bool {
+        value.isGlobal || (!value.places.isEmpty && value.places.allSatisfy(leads))
+    }
+
+    private func named(_ value: `Object Code`.Value, _ region: `Object Code`.Region) -> `Object Code`.Value {
         var named =
-            value.places.isEmpty || value.isGlobal
+            value.places.isEmpty || isKept(value)
             ? `Object Code`.Value(isLost: value.isLost, places: value.places)
             : `Object Code`.Value(places: [`Object Code`.Place(region: region, offset: 0, isExact: true)])
         named.secretBytes = value.secretBytes
@@ -46,7 +59,8 @@ extension `Object Code`.Flow.Passed {
     }
 
     private func matters(_ value: `Object Code`.Value, in region: `Object Code`.Region) -> Bool {
-        value.isSecret || value.isLost || value.places.contains { interesting.contains($0.region) } || (region == .frame && !value.places.isEmpty)
+        value.isSecret || value.isLost || value.places.contains { interesting.contains($0.region) || leads($0) }
+            || (region == .frame && !value.places.isEmpty)
     }
 
     private mutating func pass(
@@ -58,8 +72,8 @@ extension `Object Code`.Flow.Passed {
         var further: [(region: `Object Code`.Region, places: [`Object Code`.Place])] = []
         func passed(_ value: `Object Code`.Value, at offset: Int64) -> `Object Code`.Value {
             let below = region.loaded(at: offset)
-            if !value.places.isEmpty, !value.isGlobal { further.append((below, value.places)) }
-            return Self.named(value, below)
+            if !value.places.isEmpty, !isKept(value) { further.append((below, value.places)) }
+            return named(value, below)
         }
         for place in places {
             for span in demanded.spans[region] ?? [] { demands.append((place.moved(by: span.from), span.width)) }

@@ -13,6 +13,12 @@ extension `Object Code`.Call.Convention {
         isARM ? (.general(0), .general(1), .general(2)) : (.general(7), .general(6), .general(2))
     }
 
+    static func task(isARM: Bool) -> (body: `Object Code`.Location, captures: `Object Code`.Location, result: `Object Code`.Location) {
+        isARM ? (.general(3), .general(4), .general(5)) : (.general(1), .general(8), .general(9))
+    }
+
+    static func receiver(isARM: Bool) -> `Object Code`.Location { .general(isARM ? 20 : 13) }
+
     static func arguments(isARM: Bool) -> [`Object Code`.Location] {
         (isARM ? [0, 1, 2, 3, 4, 5, 6, 7, 8, 20] : [7, 6, 2, 1, 8, 9, 0, 13]).map(`Object Code`.Location.general)
     }

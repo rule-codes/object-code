@@ -307,11 +307,11 @@ extension `Object Code`.State {
 }
 
 extension `Object Code`.State {
-    var regionsReachingSecret: Set<`Object Code`.Region> {
+    func regions(reaching isSought: (`Object Code`.Value) -> Bool) -> Set<`Object Code`.Region> {
         var users: [`Object Code`.Region: [`Object Code`.Region]] = [:]
         var pending: [`Object Code`.Region] = []
         for (region, content) in memory {
-            if content.isSecret { pending.append(region) }
+            if content.cells.values.contains(where: isSought) || content.rest.map(isSought) == true { pending.append(region) }
             for value in content.cells.values { for place in value.places { users[place.region, default: []].append(region) } }
             for place in content.rest?.places ?? [] { users[place.region, default: []].append(region) }
         }
