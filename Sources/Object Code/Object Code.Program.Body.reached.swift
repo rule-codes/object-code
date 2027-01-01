@@ -81,9 +81,9 @@ extension `Object Code`.Program.Body {
         isARM: Bool
     ) -> (steps: Steps, exits: [UInt64: (counter: Loop.Step, limit: Loop.Limit, other: Loop.Step?)]) {
         let first = Dictionary(uniqueKeysWithValues: `Object Code`.Location.all.map { ($0, Loop.Step(from: $0, distance: 0, isNarrow: false)) })
-        var entries: [UInt64: Steps] = [start: first]
+        var entries: [UInt64: Followed] = [start: Followed(registers: first)]
         var exits: [UInt64: (counter: Loop.Step, limit: Loop.Limit, other: Loop.Step?)] = [:]
-        var last: Steps?
+        var last: Followed?
         var isStable = false
         while !isStable {
             isStable = true
@@ -93,20 +93,21 @@ extension `Object Code`.Program.Body {
                 guard var held = entries[instruction.address] else { continue }
                 var compared: (counter: Loop.Step, limit: Loop.Limit, other: Loop.Step?)?
                 for instruction in tails[instruction.address] ?? [] {
-                    for effect in instruction.effects { Self.apply(effect, to: &held, compared: &compared) }
+                    for effect in instruction.effects { Self.apply(effect, to: &held, compared: &compared, isARM: isARM) }
                     switch instruction.control {
                     case .call, .callValue:
-                        for location in `Object Code`.Call.Convention.clobbered(isARM: isARM) { held[location] = nil }
+                        for location in `Object Code`.Call.Convention.clobbered(isARM: isARM) { held.registers[location] = nil }
+                        held.slots = [:]
                         compared = nil
 
                     default: break
                     }
                     exits[instruction.address] = compared
                     let next = successors(of: instruction, isARM: isARM)
-                    if ends.contains(instruction.address), next.contains(start) { last = last?.filter { held[$0.key] == $0.value } ?? held }
+                    if ends.contains(instruction.address), next.contains(start) { last = last?.agreeing(with: held) ?? held }
                     guard next == [instruction.next], !leaders.contains(instruction.next) else {
                         for address in next where members.contains(address) && address != start {
-                            let joined = entries[address]?.filter { held[$0.key] == $0.value } ?? held
+                            let joined = entries[address]?.agreeing(with: held) ?? held
                             guard joined != entries[address] else { continue }
                             entries[address] = joined
                             isStable = false
@@ -116,25 +117,57 @@ extension `Object Code`.Program.Body {
                 }
             }
         }
-        return (last ?? [:], exits)
+        return (last?.registers ?? [:], exits)
     }
 
-    private static func apply(_ effect: `Object Code`.Effect, to held: inout Steps, compared: inout (counter: Loop.Step, limit: Loop.Limit, other: Loop.Step?)?) {
+    private static func slot(of address: `Object Code`.Address, isARM: Bool) -> `Object Code`.Address? {
+        let frames = [`Object Code`.Call.Convention.stack(isARM: isARM), .general(isARM ? 29 : 5)]
+        guard address.index == nil, address.target == nil, let base = address.base, frames.contains(base) else { return nil }
+        return address
+    }
+
+    private static func apply(
+        _ effect: `Object Code`.Effect,
+        to followed: inout Followed,
+        compared: inout (counter: Loop.Step, limit: Loop.Limit, other: Loop.Step?)?,
+        isARM: Bool
+    ) {
+        var held = followed.registers
+        var slots = followed.slots
         func moved(_ location: `Object Code`.Location, by distance: Int64) -> Loop.Step? {
             guard var step = held[location] else { return nil }
             step.distance &+= distance
             return step
         }
+        func forget(_ slot: `Object Code`.Address, width: Int) {
+            slots = slots.filter {
+                $0.key.base != slot.base || $0.key.displacement &+ 8 <= slot.displacement || $0.key.displacement >= slot.displacement &+ Int64(width)
+            }
+        }
+        defer { followed = Followed(registers: held, slots: slots) }
         switch effect {
         case .move(let into, let from): held[into] = held[from]
-        case .offset(let into, let from, let distance): held[into] = moved(from, by: distance)
+
+        case .offset(let into, let from, let distance):
+            held[into] = moved(from, by: distance)
+            if into == `Object Code`.Call.Convention.stack(isARM: isARM) { slots = [:] }
 
         case .narrow(let into, let from):
             held[into] = held[from]
             held[into]?.isNarrow = true
 
         case .address(let into, let address):
+            if let slot = slot(of: address, isARM: isARM) { forget(slot, width: 8) }
             held[into] = address.index == nil && address.target == nil ? address.base.flatMap { moved($0, by: address.displacement) } : nil
+
+        case .load(let into, let address, let width):
+            let found = width == 8 && into.count == 1 ? slot(of: address, isARM: isARM).flatMap { slots[$0] } : nil
+            for location in into { held[location] = found }
+
+        case .store(let from, let address, let width):
+            guard let slot = slot(of: address, isARM: isARM) else { break }
+            forget(slot, width: width)
+            if width == 8, from.count == 1, let location = from.first { slots[slot] = held[location] }
 
         case .select(let into, let from, _):
             if held[into] != held[from] { held[into] = nil }
@@ -154,7 +187,10 @@ extension `Object Code`.Program.Body {
 
         default:
             if effect.writes.contains(.flags) { compared = nil }
-            for location in effect.writes { held[location] = nil }
+            for location in effect.writes {
+                held[location] = nil
+                if location == `Object Code`.Call.Convention.stack(isARM: isARM) { slots = [:] }
+            }
         }
         held[.zero] = nil
     }

@@ -70,11 +70,13 @@ extension `Object Code`.State {
 
     static func scaled(_ value: `Object Code`.Value, by factor: Int64) -> `Object Code`.Value {
         guard factor != 1 else { return value }
-        return `Object Code`.Value(
+        var result = `Object Code`.Value(
             isSecret: value.isSecret,
             constant: value.constant.map { $0 &* factor },
             limit: `Object Code`.Bound.scaled(value.limit, by: factor)
         )
+        if result.limit != nil, factor > 0 { result.least = value.least.map { $0 &* factor } }
+        return result
     }
 
     static func extent(_ count: `Object Code`.Value, of size: Int64) -> `Object Code`.Value {
@@ -110,8 +112,10 @@ extension `Object Code`.State {
         let bases = bases(left, right)
         let distance = left.places.isEmpty ? left.bound : right.places.isEmpty ? right.bound : nil
         let symbol = left.places.isEmpty ? left.symbol : right.places.isEmpty ? right.symbol : nil
+        let low = (left.places.isEmpty ? left.least : right.places.isEmpty ? right.least : nil) ?? 0
         for place in bases {
-            value.insert(symbol.map { place.named($0, within: distance) } ?? place.moved(within: distance))
+            let named = low > 0 ? nil : symbol.map { place.named($0, within: distance) }
+            value.insert(named ?? place.raised(by: low, within: distance))
         }
         if bases.isEmpty { value.limit = `Object Code`.Bound.sum(left.bound, right.bound) }
         return value

@@ -38,6 +38,11 @@ extension `Object Code`.Place {
         return place
     }
 
+    func raised(by least: Int64, within bound: Int64?) -> Self {
+        guard let bound, least > 0, least < bound else { return moved(within: bound) }
+        return moved(by: least).moved(within: bound &- least)
+    }
+
     func named(_ symbol: `Object Code`.Symbol, within bound: Int64?) -> Self {
         var place = moved(within: bound)
         if isExact { place.symbol = symbol }

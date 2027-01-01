@@ -119,6 +119,7 @@ extension `Object Code`.Program.Body.Loop {
                 let end = bound &+ max(span, 0)
                 guard end <= `Object Code`.Bound.largest else { continue }
                 value.limit = end
+                if span > 0, let constant = start.constant, constant > 0 { value.least = constant }
             } else {
                 continue
             }

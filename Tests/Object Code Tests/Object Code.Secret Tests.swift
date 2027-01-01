@@ -173,6 +173,22 @@ extension `Object Code.Secret Tests`.Test.Unit {
         #expect(leak.findings.map(\.kind) == [.branch])
     }
 
+    @Test(arguments: [`Object Code.Secret Fixture`.spilledELFAMD64, `Object Code.Secret Fixture`.spilledELFARM64])
+    func `a loop whose counter goes through the stack is bounded by its limit`(object: [UInt8]) throws {
+        let repaired = try `Object Code.Secret Tests`.verdict("spilled_repaired", in: object)
+        #expect(repaired.isClean, "\(repaired.findings)")
+        let leak = try `Object Code.Secret Tests`.verdict("spilled_leak", in: object)
+        #expect(leak.findings.map(\.kind) == [.branch])
+    }
+
+    @Test(arguments: [`Object Code.Secret Fixture`.spilledELFAMD64, `Object Code.Secret Fixture`.spilledELFARM64])
+    func `a counter that starts above zero reaches nothing before its start`(object: [UInt8]) throws {
+        let repaired = try `Object Code.Secret Tests`.verdict("offset_repaired", in: object)
+        #expect(repaired.isClean, "\(repaired.findings)")
+        let leak = try `Object Code.Secret Tests`.verdict("offset_leak", in: object)
+        #expect(leak.findings.map(\.kind) == [.branch])
+    }
+
     @Test(arguments: `Object Code.Secret Tests`.loops)
     func `the caller of a function that marks and returns a secret is checked too`(object: [UInt8]) throws {
         #expect(try `Object Code.Secret Tests`.verdict("marked", in: object).escapes)
