@@ -29,6 +29,10 @@ extension `Object Code`.Region {
 
     var isOwn: Bool { self == .frame || self == .emptyArray || isAllocation }
 
+    var isContext: Bool { self == Self.entry(.general(14)) || self == Self.entry(.general(22)) }
+
+    var isStack: Bool { self == .frame || isContext }
+
     var isGiven: Bool {
         switch kind {
         case .entry, .loaded: true

@@ -4,6 +4,7 @@ extension `Object Code` {
     internal final class Program {
         private let images: [Image]
         let exports: [String: Entry]
+        private let parts: [Parts]
         private var bodies: [Entry: Body] = [:]
         private var inputs: [Entry: Set<Location>?] = [:]
         private var loops: [Entry: [UInt64: Body.Loop]] = [:]
@@ -15,6 +16,7 @@ extension `Object Code` {
                 for (name, address) in image.exports where exports[name] == nil { exports[name] = Entry(image: index, address: address) }
             }
             self.exports = exports
+            parts = images.map { Parts($0.unit.functions) }
         }
     }
 }
@@ -25,7 +27,7 @@ extension `Object Code`.Program {
     var roots: [(entry: Entry, body: Body)] {
         images.enumerated().flatMap { index, image in
             let functions = image.marks.filter { $0.value.contains { !$0.isRelease } }.keys.compactMap(image.unit.function(covering:))
-            return Set(functions.filter { $0.name.range(of: Self.mark) == nil }.map(\.start)).sorted().compactMap { start in
+            return Set(functions.filter { $0.name.range(of: Self.mark) == nil }.map { owner(of: $0.start, in: index) }).sorted().compactMap { start in
                 let entry = Entry(image: index, address: start)
                 return body(entry).map { (entry, $0) }
             }
@@ -47,11 +49,17 @@ extension `Object Code`.Program {
                 let resolved = resolve(target, from: Entry(image: index, address: site.address))
                 return address(of: resolved.region, offset: resolved.offset).map(callees.contains) ?? false
             }.map { image.unit.functions[$0.function] }
-            return Set(callers.filter { $0.name.range(of: Self.mark) == nil }.map(\.start)).sorted().compactMap { start in
+            return Set(callers.filter { $0.name.range(of: Self.mark) == nil }.map { owner(of: $0.start, in: index) }).sorted().compactMap { start in
                 let entry = Entry(image: index, address: start)
                 return body(entry).map { (entry, $0) }
             }
         }
+    }
+
+    private func owner(of start: UInt64, in image: Int) -> UInt64 { parts[image].owners[start] ?? start }
+
+    func holds(_ address: UInt64, in entry: Entry) -> Bool {
+        images[entry.image].unit.function(covering: address).map { owner(of: $0.start, in: entry.image) } == entry.address
     }
 
     func image(of entry: Entry) -> `Object Code`.Image { images[entry.image] }
@@ -84,7 +92,13 @@ extension `Object Code`.Program {
         if let body = bodies[entry] { return body }
         let image = image(of: entry)
         guard let function = image.unit.function(covering: entry.address), function.start == entry.address else { return nil }
-        let body = Body(function, in: image)
+        let parts = parts[entry.image]
+        var owners = [entry.address]
+        var body = Body(function, resumed: parts.resumed[entry.address] ?? [], in: image)
+        while let owner = body.targets.lazy.compactMap({ parts.owners[$0] }).first(where: { !owners.contains($0) }), body.isAsync {
+            owners.append(owner)
+            body = Body(function, resumed: owners.flatMap { parts.resumed[$0] ?? [] }, in: image)
+        }
         bodies[entry] = body
         return body
     }
@@ -99,8 +113,7 @@ extension `Object Code`.Program {
     }
 
     func inputs(_ entry: Entry, _ body: Body) -> Set<`Object Code`.Location> {
-        let isARM = image(of: entry).isARM
-        let all = Set(`Object Code`.Call.Convention.passed(isARM: isARM))
+        let all = Set(body.passed(isARM: image(of: entry).isARM))
         if let held = inputs[entry] { return held ?? all }
         inputs[entry] = .some(nil)
         var live: [UInt64: Set<`Object Code`.Location>] = [:]
@@ -130,6 +143,7 @@ extension `Object Code`.Program {
     ) -> Set<`Object Code`.Location> {
         let isARM = image(of: entry).isARM
         let clobbered = `Object Code`.Call.Convention.clobbered(isARM: isARM)
+        let context = body.isAsync ? [`Object Code`.Call.Convention.context(isARM: isARM)] : []
         func read(_ target: `Object Code`.Target) -> Set<`Object Code`.Location> {
             let resolved = resolve(target, from: entry)
             if case .symbol(let name) = resolved.region.kind {
@@ -144,8 +158,8 @@ extension `Object Code`.Program {
         var held: Set<`Object Code`.Location>
         switch instruction.control {
         case .next: held = next
-        case .jump(let target): held = jumped(target)
-        case .branch(let target, let conditions, _): held = next.union(jumped(target)).union(conditions)
+        case .jump(let target): held = jumped(target).union(context)
+        case .branch(let target, let conditions, _): held = next.union(jumped(target)).union(conditions).union(context)
         case .call(let target): held = next.subtracting(clobbered).union(read(target))
         case .callValue(let location): held = next.subtracting(clobbered).union(all).union([location])
         case .jumpValue(let location): held = live.values.reduce(all) { $0.union($1) }.union([location])

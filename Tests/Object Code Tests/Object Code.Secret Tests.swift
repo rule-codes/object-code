@@ -213,6 +213,14 @@ extension `Object Code.Secret Tests`.Test.Unit {
         #expect(leak.findings.map(\.kind) == [.branch])
     }
 
+    @Test(arguments: [`Object Code.Secret Fixture`.stackedELFAMD64, `Object Code.Secret Fixture`.stackedELFARM64])
+    func `a pointer that the caller passes on the stack has a known origin`(object: [UInt8]) throws {
+        let repaired = try `Object Code.Secret Tests`.verdict("stacked_repaired", in: object)
+        #expect(repaired.isClean, "\(repaired.findings)")
+        let leak = try `Object Code.Secret Tests`.verdict("stacked_leak", in: object)
+        #expect(leak.findings.map(\.kind) == [.branch])
+    }
+
     @Test(arguments: `Object Code.Secret Tests`.loops)
     func `the caller of a function that marks and returns a secret is checked too`(object: [UInt8]) throws {
         #expect(try `Object Code.Secret Tests`.verdict("marked", in: object).escapes)
@@ -221,6 +229,33 @@ extension `Object Code.Secret Tests`.Test.Unit {
         #expect(leak.findings.first?.function == leak.function)
         #expect(leak.marks.isEmpty)
         #expect(try `Object Code.Secret Tests`.verdict("caller_repaired", in: object).isClean)
+    }
+}
+
+extension `Object Code.Secret Tests`.Test.Unit {
+    static let suspended = [`Object Code.Secret Fixture`.suspendedELFAMD64, `Object Code.Secret Fixture`.suspendedELFARM64]
+
+    static func suspended(_ function: String, in object: [UInt8]) throws -> `Object Code`.Secret.Verdict {
+        let verdicts = try `Object Code`.Secret.verdicts(reading: [(label: "suspended.o", bytes: object)])
+        return try #require(verdicts.first { $0.function.contains("\(function)y") })
+    }
+
+    @Test(arguments: suspended, ["held", "returned", "inside", "turned", "awaited"])
+    func `an async function is followed after it suspends, and into the async functions it calls`(object: [UInt8], form: String) throws {
+        let repaired = try Self.suspended("\(form)_repaired", in: object)
+        #expect(repaired.isClean, "\(repaired.findings)")
+        #expect(repaired.escapes)
+        #expect(repaired.marks.count == 1)
+        let leak = try Self.suspended("\(form)_leak", in: object)
+        #expect(!leak.findings.isEmpty)
+        #expect(leak.findings.allSatisfy { $0.kind == .branch }, "\(leak.findings)")
+    }
+
+    @Test(arguments: suspended)
+    func `an async closure that is given a secret is unknown, never clean`(object: [UInt8]) throws {
+        let verdict = try Self.suspended("called_unknown", in: object)
+        #expect(verdict.findings.map(\.kind) == [.unknown(.indirect)])
+        #expect(!verdict.isClean)
     }
 }
 

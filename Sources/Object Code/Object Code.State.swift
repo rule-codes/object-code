@@ -235,7 +235,7 @@ extension `Object Code`.State {
             return
         }
         let first = place.offset & ~7
-        if width == 8, first == place.offset, isAlone, place.region == .frame {
+        if width == 8, first == place.offset, isAlone, place.region.isStack {
             content.cells[first] = value
             return
         }
@@ -253,7 +253,7 @@ extension `Object Code`.State {
                 var narrow = width == 8 ? value : `Object Code`.Value()
                 narrow.secretBytes = UInt8(truncatingIfNeeded: offset == first ? shifted : shifted >> 8)
                 var merged = (held ?? `Object Code`.Content.absent(place.region, offset) ?? .open).joined(narrow)
-                if width < 4, isAlone, place.region == .frame, let held {
+                if width < 4, isAlone, place.region.isStack, let held {
                     let covered = UInt32(Self.low(width)) << UInt32(place.offset & 7)
                     let overwritten = UInt8(truncatingIfNeeded: offset == first ? covered : covered >> 8)
                     merged.secretBytes = held.secretBytes & ~overwritten | narrow.secretBytes
@@ -293,7 +293,7 @@ extension `Object Code`.State {
         var seen: [`Object Code`.Region: Int64] = [:]
         var pending = value.places
         while let place = pending.popLast() {
-            let from = place.region == .frame ? place.offset : `Object Code`.Place.lowest
+            let from = place.region.isStack ? place.offset : `Object Code`.Place.lowest
             if let held = seen[place.region], held <= from { continue }
             seen[place.region] = from
             places.append(`Object Code`.Place(region: place.region, offset: from, isExact: false))
@@ -320,6 +320,14 @@ extension `Object Code`.State {
             for user in users[region] ?? [] where found.insert(user).inserted { pending.append(user) }
         }
         return found
+    }
+
+    func resumed(keeping results: [`Object Code`.Location], context: `Object Code`.Location) -> Self {
+        var state = Self()
+        for location in results + [context] { state[location] = self[location] }
+        state.memory = memory
+        state.memory[.frame] = nil
+        return state
     }
 
     func trimmed(to results: [`Object Code`.Location]) -> Self {

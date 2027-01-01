@@ -5,10 +5,10 @@ extension `Object Code`.Program.Body {
         let after = Dictionary(uniqueKeysWithValues: instructions.map { ($0.address, successors(of: $0, isARM: isARM)) })
         var before: [UInt64: [UInt64]] = [:]
         for (address, successors) in after { for successor in successors { before[successor, default: []].append(address) } }
-        let heads = Self.returns(from: function.start, along: after)
+        let heads = Self.returns(from: starts, along: after)
         return heads.reduce(into: [:]) { loops, head in
             let (start, ends) = head
-            guard !Self.reached(from: [function.start], along: after, without: start).contains(where: ends.contains) else { return }
+            guard !Self.reached(from: starts, along: after, without: start).contains(where: ends.contains) else { return }
             let members = Self.reached(from: Array(ends), along: before, without: start).union([start])
             let ordered = members.sorted()
             let within = Dictionary(
@@ -43,7 +43,7 @@ extension `Object Code`.Program.Body {
         case .next, .call, .callValue: [instruction.next]
         case .jump(let target): [inside(target)].compactMap(\.self)
         case .branch(let target, _, _): [instruction.next] + [inside(target)].compactMap(\.self)
-        case .jumpValue: landings(isARM: isARM)
+        case .jumpValue: landings(from: instruction.address, isARM: isARM)
         case .end, .trap: []
         }
     }
@@ -57,23 +57,25 @@ extension `Object Code`.Program.Body {
         return found
     }
 
-    private static func returns(from start: UInt64, along edges: [UInt64: [UInt64]]) -> [UInt64: Set<UInt64>] {
+    private static func returns(from starts: [UInt64], along edges: [UInt64: [UInt64]]) -> [UInt64: Set<UInt64>] {
         var returns: [UInt64: Set<UInt64>] = [:]
-        var seen: Set<UInt64> = [start]
-        var open: Set<UInt64> = [start]
-        var path = [(address: start, rest: (edges[start] ?? [])[...])]
-        while let last = path.indices.last {
-            let address = path[last].address
-            guard let next = path[last].rest.popFirst() else {
-                open.remove(address)
-                path.removeLast()
-                continue
-            }
-            if open.contains(next) {
-                returns[next, default: []].insert(address)
-            } else if seen.insert(next).inserted {
-                open.insert(next)
-                path.append((next, (edges[next] ?? [])[...]))
+        var seen: Set<UInt64> = []
+        for start in starts where seen.insert(start).inserted {
+            var open: Set<UInt64> = [start]
+            var path = [(address: start, rest: (edges[start] ?? [])[...])]
+            while let last = path.indices.last {
+                let address = path[last].address
+                guard let next = path[last].rest.popFirst() else {
+                    open.remove(address)
+                    path.removeLast()
+                    continue
+                }
+                if open.contains(next) {
+                    returns[next, default: []].insert(address)
+                } else if seen.insert(next).inserted {
+                    open.insert(next)
+                    path.append((next, (edges[next] ?? [])[...]))
+                }
             }
         }
         return returns

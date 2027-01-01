@@ -11,6 +11,7 @@ extension `Object Code`.Flow {
         var state: `Object Code`.State
         var result = Summary()
         var compared: (location: `Object Code`.Location, limit: Int64)?
+        var isLeaving = false
         var ordered: (left: `Object Code`.Location, right: `Object Code`.Location)?
         var refined: [UInt64: (location: `Object Code`.Location, condition: `Object Code`.Condition, limit: Int64, isLoop: Bool)] = [:]
 
@@ -32,6 +33,7 @@ extension `Object Code`.Flow.Pass {
         entry[`Object Code`.Call.Convention.stack(isARM: isARM)] = `Object Code`.Value(
             `Object Code`.Place(region: .frame, offset: 0, isExact: true)
         )
+        if body.isAsync { enter(&entry) }
         var states: [UInt64: `Object Code`.State] = [key.entry.address: entry]
         let loops = flow.program.loops(key.entry, body)
         var starts: [UInt64: `Object Code`.State] = [:]
@@ -91,8 +93,9 @@ extension `Object Code`.Flow.Pass {
         return next
     }
 
-    private mutating func leave() {
-        let exit = state.trimmed(to: `Object Code`.Call.Convention.results(isARM: isARM))
+    mutating func leave() {
+        if body.isAsync { state.memory[.entry(context)] = nil }
+        let exit = state.trimmed(to: body.results(isARM: isARM))
         if result.exit == nil { result.exit = exit } else { _ = result.exit?.join(exit) }
     }
 
@@ -104,9 +107,8 @@ extension `Object Code`.Flow.Pass {
         case .next: return [instruction.next]
 
         case .jump(let target):
-            if let address = body.inside(target) { return [address] }
-            if call(target, at: instruction.address, isTail: true) { leave() }
-            return []
+            if let address = body.inside(target), address != body.function.start || resumption(isOutside: false) == nil { return [address] }
+            return depart(at: instruction.address, isOutside: isOutside(target)) { $0.call(target, at: instruction.address, isTail: true) }
 
         case .branch(let target, let conditions, let condition):
             let inside = body.inside(target)
@@ -124,6 +126,7 @@ extension `Object Code`.Flow.Pass {
                 return [instruction.next, inside]
             }
             let held = state
+            if resumption(isOutside: isOutside(target)) != nil { lose(at: instruction.address) }
             if call(target, at: instruction.address, isTail: true) { leave() }
             state = held
             return [instruction.next]
@@ -137,9 +140,12 @@ extension `Object Code`.Flow.Pass {
             let value = state[location]
             if value.isSecret { report(.branch, at: instruction.address) }
             let isTable = value.places.contains { !$0.isExact && $0.region.isGlobal }
-            if isTable { return body.landings(isARM: isARM) }
-            if call(value, at: instruction.address, isTail: true) { leave() }
-            return []
+            if isTable { return body.landings(from: instruction.address, isARM: isARM) }
+            if body.isAsync, value.places == [link(at: 8)] {
+                leave()
+                return []
+            }
+            return depart(at: instruction.address, isOutside: isOutside(value)) { $0.call(value, at: instruction.address, isTail: true) }
 
         case .end:
             leave()
@@ -415,7 +421,12 @@ extension `Object Code`.Flow.Pass {
             let resolved = flow.program.resolve(relocation.target, from: entry)
             return `Object Code`.Value(`Object Code`.Place(region: resolved.region, offset: resolved.offset, isExact: true))
         }
+        if width == 8, isGiven(place) { return `Object Code`.Value(`Object Code`.Place(region: .frame.loaded(at: place.offset), offset: 0, isExact: true)) }
         return state.read(place, width: width)
+    }
+
+    private func isGiven(_ place: `Object Code`.Place) -> Bool {
+        depth == 0 && place.isExact && place.region == .frame && place.offset >= (isARM ? 0 : 8) && state.memory[.frame]?.holds(place.offset & ~7) != true
     }
 
     private mutating func store(_ from: [`Object Code`.Location], _ target: `Object Code`.Value, width: Int, at address: UInt64) {
@@ -458,7 +469,8 @@ extension `Object Code`.Flow.Pass {
         let given = arguments.contains { reachesSecret(state[$0]) }
         if given { report(kind, at: address) }
         clobber()
-        for location in `Object Code`.Call.Convention.results(isARM: isARM) where given { state[location].isSecret = true }
+        let results = isLeaving ? body.results(isARM: isARM) : `Object Code`.Call.Convention.results(isARM: isARM)
+        for location in results where given { state[location].isSecret = true }
         return true
     }
 
@@ -548,7 +560,7 @@ extension `Object Code`.Flow.Pass {
         }
         let error = `Object Code`.Call.Convention.error(isARM: isARM)
         let inputs = flow.program.inputs(entry, body)
-        let arguments = arguments.filter(inputs.contains)
+        let arguments = body.passed(isARM: isARM).filter(inputs.contains)
         let stack = state[`Object Code`.Call.Convention.stack(isARM: isARM)].places.first
         let base = stack.flatMap { $0.region == .frame && $0.isExact ? $0.offset &- (isARM || isTail ? 0 : 8) : nil }
         var demanded = flow.demands[entry] ?? `Object Code`.Flow.Demand()
@@ -569,10 +581,80 @@ extension `Object Code`.Flow.Pass {
         }
         let kept = state[error]
         clobber()
-        for location in `Object Code`.Call.Convention.results(isARM: isARM) {
+        for location in body.results(isARM: isARM) {
             state[location] = passed.returned(exit[location], from: address)
         }
         if exit[error].places.contains(where: { $0.region == .entry(error) }) { state[error] = state[error].joined(kept) }
         return true
+    }
+}
+
+extension `Object Code`.Flow.Pass {
+    var context: `Object Code`.Location { `Object Code`.Call.Convention.context(isARM: isARM) }
+
+    private var own: `Object Code`.Place { `Object Code`.Place(region: .entry(context), offset: 0, isExact: true) }
+
+    func link(at offset: Int64) -> `Object Code`.Place {
+        `Object Code`.Place(region: own.region.loaded(at: offset), offset: 0, isExact: true)
+    }
+
+    func enter(_ entry: inout `Object Code`.State) {
+        entry[context] = `Object Code`.Value(own)
+        for offset: Int64 in [0, 8] {
+            entry.write(`Object Code`.Value(link(at: offset)), to: own.moved(by: offset), width: 8, isAlone: true)
+        }
+    }
+
+    func isOutside(_ target: `Object Code`.Target) -> Bool {
+        if case .symbol = flow.program.resolve(target, from: key.entry).region.kind { true } else { false }
+    }
+
+    func isOutside(_ value: `Object Code`.Value) -> Bool {
+        if case .symbol? = value.places.first?.region.kind { true } else { false }
+    }
+
+    private func start(_ value: `Object Code`.Value) -> UInt64? {
+        guard value.places.count == 1, let place = value.places.first, place.isExact,
+            let entry = flow.program.address(of: place.region, offset: place.offset), entry.image == key.entry.image,
+            body.resumed.contains(where: { $0.start == entry.address })
+        else { return nil }
+        return entry.address
+    }
+
+    private func continuation(of value: `Object Code`.Value) -> (address: UInt64, context: `Object Code`.Value)? {
+        guard value.places.count == 1, let place = value.places.first, place.isExact else { return nil }
+        return start(state.read(place.moved(by: 8), width: 8)).map { ($0, value) }
+    }
+
+    func resumption(isOutside: Bool) -> (address: UInt64, context: `Object Code`.Value)? {
+        guard !body.resumed.isEmpty else { return nil }
+        if let resumption = continuation(of: state[context]) { return resumption }
+        guard isOutside else { return nil }
+        let given = `Object Code`.Call.Convention.arguments(isARM: isARM).map { state[$0] }
+        return given.lazy.compactMap(start).first.map { ($0, state[context]) } ?? given.lazy.compactMap(continuation).first
+    }
+
+    mutating func lose(at address: UInt64) {
+        let holdsSecret = state.registers.contains(where: \.isSecret) || state.memory.values.contains(where: \.isSecret)
+        if holdsSecret { report(.unknown(.indirect), at: address) }
+    }
+
+    mutating func depart(at address: UInt64, isOutside: Bool, calling call: (inout Self) -> Bool) -> [UInt64] {
+        let resumption = resumption(isOutside: isOutside)
+        let isLost = body.isAsync && resumption == nil && (isOutside || state[context].places != [own])
+        isLeaving = true
+        defer { isLeaving = false }
+        guard call(&self) else { return [] }
+        if isLost { lose(at: address) }
+        guard let resumption else {
+            leave()
+            return []
+        }
+        state[context] = resumption.context
+        state = state.resumed(keeping: body.results(isARM: isARM), context: context)
+        state[`Object Code`.Call.Convention.stack(isARM: isARM)] = `Object Code`.Value(
+            `Object Code`.Place(region: .frame, offset: 0, isExact: true)
+        )
+        return [resumption.address]
     }
 }

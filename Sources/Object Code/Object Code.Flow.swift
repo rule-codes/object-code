@@ -65,13 +65,13 @@ extension `Object Code`.Flow {
         if isFull, let most = holders.max(by: { ($0.value.values, $1.key.address) < ($1.value.values, $0.key.address) }) {
             summary.findings.insert(Site(kind: .unknown(.size), function: most.key, name: most.value.name, address: most.key.address))
         }
-        let marks = image.marks.filter { function.start <= $0.key && $0.key < function.end }
+        let marks = image.marks.filter { program.holds($0.key, in: root) }
             .sorted { $0.key < $1.key }
             .flatMap { address, marks in
                 marks.filter { !$0.isRelease }.map { _ in image.unit.lines.line(at: address, from: function.start) }
             }
         let escapes = summary.exit.map { exit in
-            `Object Code`.Call.Convention.results(isARM: isARM).contains { exit[$0].isSecret || exit.reach(exit[$0]).isSecret }
+            body.results(isARM: isARM).contains { exit[$0].isSecret || exit.reach(exit[$0]).isSecret }
                 || exit.memory.values.contains(where: \.isSecret)
         }
         return `Object Code`.Secret.Verdict(

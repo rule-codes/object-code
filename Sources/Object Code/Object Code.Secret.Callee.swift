@@ -49,7 +49,7 @@ extension `Object Code`.Secret.Callee {
         ] { table[name] = .first }
         for name in ["swift_initStackObject", "swift_initStaticObject"] { table[name] = .second }
         for name in [
-            "swift_allocObject", "swift_slowAlloc", "swift_slowAllocTyped", "malloc", "calloc", "swift_allocBox", "swift_allocError",
+            "swift_allocObject", "swift_task_alloc", "swift_slowAlloc", "swift_slowAllocTyped", "malloc", "calloc", "swift_allocBox", "swift_allocError",
             "$sSa28_allocateBufferUninitialized15minimumCapacitys016_ContiguousArrayB0VyxGSi_tFZ",
             "$ss27_allocateUninitializedArrayySayxG_BptBwlF",
         ] { table[name] = .allocation }
@@ -67,6 +67,11 @@ extension `Object Code`.Secret.Callee {
             "$ss17_assertionFailure__4file4line5flagss5NeverOs12StaticStringV_SSAHSus6UInt32VtF",
             "$ss18_fatalErrorMessage__4file4line5flagss5NeverOs12StaticStringV_A2HSus6UInt32VtF",
         ] { table[name] = .stops }
+        for name in [
+            "swift_task_switch", "swift_task_dealloc", "swift_task_future_wait", "swift_task_future_wait_throwing", "swift_asyncLet_get",
+            "swift_asyncLet_finish", "swift_continuation_init", "swift_continuation_await", "_swift_implicitisolationactor_to_executor_cast",
+            "$sScTss5NeverORszABRs_rlE5yieldyyYaFZ",
+        ] { table[name] = .harmless }
         for name in ["free", "swift_stdlib_random", "swift_task_isCurrentExecutor", "clock_gettime", "getrandom", "getentropy", "arc4random_buf"] {
             table[name] = .harmless
         }

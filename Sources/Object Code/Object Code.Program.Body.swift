@@ -1,6 +1,10 @@
+import Standard_Library_Extensions
+
 extension `Object Code`.Program {
     internal struct Body {
-        let function: (name: String, isExternal: Bool, start: UInt64, end: UInt64)
+        let function: Function
+        let resumed: [Function]
+        let isAsync: Bool
         let instructions: [`Object Code`.Instruction]
         let tails: [UInt64: ArraySlice<`Object Code`.Instruction>]
         let leaders: Set<UInt64>
@@ -10,37 +14,42 @@ extension `Object Code`.Program {
 }
 
 extension `Object Code`.Program.Body {
-    init(_ function: (name: String, isExternal: Bool, start: UInt64, end: UInt64), in image: `Object Code`.Image) {
-        var instructions: [`Object Code`.Instruction] = []
-        var leaders: Set<UInt64> = [function.start]
-        var at = function.start
-        let section = image.section(at: function.start)
-        let code = section?.bytes ?? []
-        var rest = code.dropFirst(max(0, Int(truncatingIfNeeded: at &- (section?.start ?? at))))
-        while at < function.end, let instruction = Self.instruction(taking: &rest, of: code, at: at, in: image) {
-            switch instruction.control {
-            case .jump(let target), .branch(let target, _, _):
-                if case .address(let address) = target { leaders.insert(address) }
-                leaders.insert(instruction.next)
+    typealias Function = (name: String, isExternal: Bool, start: UInt64, end: UInt64)
 
-            case .jumpValue, .end, .trap: leaders.insert(instruction.next)
-            case .next, .call, .callValue: break
-            }
-            instructions.append(instruction)
-            at = instruction.next
-        }
+    init(_ function: Function, resumed: [Function] = [], in image: `Object Code`.Image) {
+        var instructions: [`Object Code`.Instruction] = []
+        var leaders: Set<UInt64> = []
         var tails: [UInt64: ArraySlice<`Object Code`.Instruction>] = [:]
-        var tail = instructions[...]
-        while let first = tail.first {
-            tails[first.address] = tail
-            tail = tail.dropFirst()
+        var isComplete = true
+        for part in [function] + resumed {
+            leaders.insert(part.start)
+            let read = Self.instructions(of: part, in: image)
+            isComplete = isComplete && (read.last?.next ?? part.start) >= part.end
+            for instruction in read {
+                switch instruction.control {
+                case .jump(let target), .branch(let target, _, _):
+                    if case .address(let address) = target { leaders.insert(address) }
+                    leaders.insert(instruction.next)
+
+                case .jumpValue, .end, .trap: leaders.insert(instruction.next)
+                case .next, .call, .callValue: break
+                }
+            }
+            var tail = read[...]
+            while let first = tail.first {
+                tails[first.address] = tail
+                tail = tail.dropFirst()
+            }
+            instructions += read
         }
         self.init(
             function: function,
+            resumed: resumed,
+            isAsync: !resumed.isEmpty || (Self.isNamedAsync(function.name) && !instructions.contains { $0.control == .end }),
             instructions: instructions,
             tails: tails,
             leaders: leaders,
-            isComplete: at >= function.end,
+            isComplete: isComplete,
             limits: Set(
                 instructions.lazy.flatMap(\.effects).compactMap { effect in
                     switch effect {
@@ -52,6 +61,23 @@ extension `Object Code`.Program.Body {
                 }
             ).sorted()
         )
+    }
+
+    private static func isNamedAsync(_ name: String) -> Bool {
+        (name.hasPrefix("$s") || name.hasPrefix("_$s")) && name.range(of: "Ya") != nil
+    }
+
+    private static func instructions(of function: Function, in image: `Object Code`.Image) -> [`Object Code`.Instruction] {
+        var instructions: [`Object Code`.Instruction] = []
+        var at = function.start
+        let section = image.section(at: function.start)
+        let code = section?.bytes ?? []
+        var rest = code.dropFirst(max(0, Int(truncatingIfNeeded: at &- (section?.start ?? at))))
+        while at < function.end, let instruction = instruction(taking: &rest, of: code, at: at, in: image) {
+            instructions.append(instruction)
+            at = instruction.next
+        }
+        return instructions
     }
 
     private static func instruction(
@@ -83,10 +109,37 @@ extension `Object Code`.Program.Body {
         if case .address(let address) = target, tails[address] != nil { address } else { nil }
     }
 
-    func landings(isARM: Bool) -> [UInt64] {
+    var targets: [UInt64] {
+        instructions.flatMap { instruction in
+            let aimed = instruction.effects.compactMap { if case .address(_, let address) = $0 { address.target } else { nil } }
+            let jumped: [`Object Code`.Target] =
+                switch instruction.control {
+                case .jump(let target), .branch(let target, _, _): [target]
+                default: []
+                }
+            return (aimed + jumped).compactMap { if case .address(let address) = $0 { address } else { nil } }
+        }
+    }
+
+    private var parts: [Function] { [function] + resumed }
+
+    var starts: [UInt64] { parts.map(\.start) }
+
+    private func part(holding address: UInt64) -> Function? { parts.first { $0.start <= address && address < $0.end } }
+
+    func passed(isARM: Bool) -> [`Object Code`.Location] {
+        `Object Code`.Call.Convention.passed(isARM: isARM) + (isAsync ? [`Object Code`.Call.Convention.context(isARM: isARM)] : [])
+    }
+
+    func results(isARM: Bool) -> [`Object Code`.Location] {
+        isAsync ? `Object Code`.Call.Convention.passed(isARM: isARM) : `Object Code`.Call.Convention.results(isARM: isARM)
+    }
+
+    func landings(from address: UInt64, isARM: Bool) -> [UInt64] {
         let stack = `Object Code`.Call.Convention.stack(isARM: isARM)
-        let isPrologue = instructions.first?.effects.contains { $0.writes.contains(stack) } ?? false
-        return leaders.filter { tails[$0] != nil && !(isPrologue && $0 == function.start) }.sorted()
+        let part = part(holding: address) ?? function
+        let isPrologue = tails[part.start]?.first?.effects.contains { $0.writes.contains(stack) } ?? false
+        return leaders.filter { part.start <= $0 && $0 < part.end && tails[$0] != nil && !(isPrologue && $0 == part.start) }.sorted()
     }
 
     func isGuard(_ address: UInt64?) -> Bool {
