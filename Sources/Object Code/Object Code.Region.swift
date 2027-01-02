@@ -76,6 +76,8 @@ extension `Object Code`.Region {
         }
     }
 
+    var isInMetadata: Bool { if case .loaded(let parent, _) = kind { parent == .metadata || parent.isInMetadata } else { false } }
+
     var isResult: Bool { if case .loaded(let parent, _) = kind { parent == .result || parent.isResult } else { false } }
 
     var isLoaded: Bool { if case .loaded = kind { true } else { false } }

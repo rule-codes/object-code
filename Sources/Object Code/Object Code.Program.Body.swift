@@ -149,6 +149,17 @@ extension `Object Code`.Program.Body {
         isAsync ? `Object Code`.Call.Convention.passed(isARM: isARM) : `Object Code`.Call.Convention.results(isARM: isARM)
     }
 
+    var handedThrough: Set<`Object Code`.Location> {
+        let results = (0..<8).map(`Object Code`.Location.general)
+        var written: Set<`Object Code`.Location> = []
+        for instruction in instructions where instruction.control != .end {
+            guard instruction.control == .next, !instruction.effects.contains(where: { $0.isMemory }) else { return [] }
+            written.formUnion(instruction.effects.flatMap { $0.writes })
+        }
+        guard let last = results.last(where: written.contains) else { return [] }
+        return Set(results.prefix { $0 != last }).subtracting(written)
+    }
+
     func landings(from address: UInt64, isARM: Bool) -> [UInt64] {
         let stack = `Object Code`.Call.Convention.stack(isARM: isARM)
         let part = part(holding: address) ?? function

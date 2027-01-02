@@ -10,6 +10,7 @@ extension `Object Code` {
         var room: `Object Code`.Room?
         var floor: `Object Code`.Room?
         var capped: `Object Code`.Room?
+        var displacement: Int64 = 0
         var places: [Place] = []
     }
 }
@@ -61,6 +62,8 @@ extension `Object Code`.Value {
         return constant >= 0 && constant < `Object Code`.Bound.largest ? constant + 1 : nil
     }
 
+    var lower: Int64? { least ?? (bound == nil ? displacement : nil) }
+
     var highest: Int64? { bound.map { $0 &- 1 } ?? most }
 
     private var lowest: Int64? { least ?? constant.flatMap { (1...`Object Code`.Bound.largest).contains($0) ? $0 : nil } }
@@ -81,6 +84,7 @@ extension `Object Code`.Value {
         value.room = nil
         value.floor = nil
         value.capped = nil
+        value.displacement = 0
         return value
     }
 
@@ -106,6 +110,7 @@ extension `Object Code`.Value {
         if room != other.room { value.room = nil }
         if floor != other.floor { value.floor = nil }
         if capped != other.capped { value.capped = nil }
+        value.displacement = min(displacement, other.displacement)
         if value.isLost { value.places = [] }
         for place in other.places { value.insert(place) }
         return value

@@ -520,7 +520,11 @@ extension `Object Code`.Flow.Pass {
             return `Object Code`.Value(`Object Code`.Place(region: resolved.region, offset: resolved.offset, isExact: true))
         }
         if width == 8, isGiven(place) { return `Object Code`.Value(`Object Code`.Place(region: .frame.loaded(at: place.offset), offset: 0, isExact: true)) }
-        return state.read(place, width: width)
+        var value = state.read(place, width: width)
+        if place.isExact, width == 8, flow.program.isNumber(at: place.region, offset: place.offset) {
+            value.places.removeAll { $0.region == place.region.loaded(at: place.offset) }
+        }
+        return value
     }
 
     private func isGiven(_ place: `Object Code`.Place) -> Bool {
@@ -671,6 +675,10 @@ extension `Object Code`.Flow.Pass {
             if isSecret { report(.time, at: address) }
             clobber()
             state[result].isSecret = isSecret
+
+        case .tag:
+            guard !state.holdsSecret(at: first), !third.isSecret else { return unfollowed(.unknown(.call(symbol)), at: address) }
+            clobber()
 
         case .spawn: spawn(symbol, at: address)
         case .unknown: return unfollowed(.unknown(.call(symbol)), at: address)

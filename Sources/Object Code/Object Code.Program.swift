@@ -144,6 +144,15 @@ extension `Object Code`.Program {
         }
     }
 
+    func isNumber(at region: `Object Code`.Region, offset: Int64) -> Bool {
+        guard let entry = address(of: region, offset: offset) else { return false }
+        let image = image(of: entry)
+        guard let section = image.section(at: entry.address), !section.isCode else { return false }
+        let word = (entry.address..<entry.address &+ 8)
+        guard !word.contains(where: { image.relocations[$0] != nil }) else { return false }
+        return section.isConstant || section.bytes.dropFirst(Int(entry.address &- section.start)).prefix(8).contains { $0 != 0 }
+    }
+
     func leads(to place: `Object Code`.Place) -> Bool {
         guard place.isExact, place.region.isGlobal else { return false }
         if case .symbol = place.region.kind { return false }
@@ -183,6 +192,7 @@ extension `Object Code`.Program {
 
     func inputs(_ entry: Entry, _ body: Body) -> Set<`Object Code`.Location> {
         let all = Set(body.passed(isARM: image(of: entry).isARM))
+        let kept = image(of: entry).isARM ? body.handedThrough : []
         if let held = inputs[entry] { return held ?? all }
         inputs[entry] = .some(nil)
         var live: [UInt64: Set<`Object Code`.Location>] = [:]
@@ -191,7 +201,7 @@ extension `Object Code`.Program {
             isStable = true
             var next: Set<`Object Code`.Location> = []
             for instruction in body.instructions.reversed() {
-                next = needed(before: instruction, next: next, in: body, live: live, all: all, entry: entry)
+                next = needed(before: instruction, next: next, in: body, live: live, all: all, kept: kept, entry: entry)
                 guard body.leaders.contains(instruction.address), live[instruction.address] != next else { continue }
                 live[instruction.address] = next
                 isStable = false
@@ -208,6 +218,7 @@ extension `Object Code`.Program {
         in body: Body,
         live: [UInt64: Set<`Object Code`.Location>],
         all: Set<`Object Code`.Location>,
+        kept: Set<`Object Code`.Location>,
         entry: Entry
     ) -> Set<`Object Code`.Location> {
         let isARM = image(of: entry).isARM
@@ -232,7 +243,8 @@ extension `Object Code`.Program {
         case .call(let target): held = next.subtracting(clobbered).union(read(target))
         case .callValue(let location): held = next.subtracting(clobbered).union(all).union([location])
         case .jumpValue(let location): held = live.values.reduce(all) { $0.union($1) }.union([location])
-        case .end, .trap: held = []
+        case .end: held = kept
+        case .trap: held = []
         }
         for effect in instruction.effects.reversed() {
             held.subtract(effect.writes)

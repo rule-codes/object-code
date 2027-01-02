@@ -79,6 +79,8 @@ extension `Object Code`.State {
         let isHeld = (0...`Object Code`.Bound.largest).contains(distance)
         value.least = value.least.flatMap { isHeld ? $0 &+ distance : nil }
         value.most = value.bound == nil && distance.magnitude <= `Object Code`.Bound.largest.magnitude ? highest.map { $0 &+ distance } : nil
+        let displaced = value.displacement &+ distance
+        value.displacement = value.places.isEmpty && value.constant == nil && (0...`Object Code`.Bound.largest).contains(displaced) ? displaced : 0
         value.room?.most &+= distance
         value.floor?.most &-= distance
         value.places = value.places.map { $0.moved(by: distance) }
@@ -136,7 +138,7 @@ extension `Object Code`.State {
         let bases = bases(left, right)
         let distance = left.places.isEmpty ? left.bound : right.places.isEmpty ? right.bound : nil
         let symbol = left.places.isEmpty ? left.symbol : right.places.isEmpty ? right.symbol : nil
-        let low = (left.places.isEmpty ? left.least : right.places.isEmpty ? right.least : nil) ?? 0
+        let low = (left.places.isEmpty ? left.lower : right.places.isEmpty ? right.lower : nil) ?? 0
         for place in bases {
             let named = low > 0 ? nil : symbol.map { place.named($0, within: distance) }
             value.insert(named ?? place.raised(by: low, within: distance))
@@ -228,7 +230,10 @@ extension `Object Code`.State {
     private static func bases(_ left: `Object Code`.Value, _ right: `Object Code`.Value) -> [`Object Code`.Place] {
         let places = left.places + right.places
         let (isLeft, isRight) = (left.isBase, right.isBase)
-        return isLeft == isRight ? isLeft ? places.filter { !$0.region.isLoaded } : places : isLeft ? left.places : right.places
+        guard isLeft == isRight else { return isLeft ? left.places : right.places }
+        if isLeft { return places.filter { !$0.region.isLoaded } }
+        let outside = places.filter { !$0.region.isInMetadata }
+        return outside.isEmpty ? places : outside
     }
 
     static func difference(_ left: `Object Code`.Value, _ right: `Object Code`.Value) -> `Object Code`.Value {
@@ -352,6 +357,13 @@ extension `Object Code`.State {
         }
     }
 
+    private func children(of parent: `Object Code`.Region, from offset: Int64) -> [`Object Code`.Place] {
+        memory.keys.compactMap { region in
+            guard case .loaded(parent, let at) = region.kind, at == `Object Code`.Place.lowest || at >= offset & ~7, memory[parent]?.cells[at] == nil else { return nil }
+            return `Object Code`.Place(region: region, offset: 0, isExact: true)
+        }
+    }
+
     func reach(_ value: `Object Code`.Value) -> (isSecret: Bool, places: [`Object Code`.Place]) {
         var isSecret = value.isSecret
         var places: [`Object Code`.Place] = []
@@ -362,6 +374,7 @@ extension `Object Code`.State {
             if let held = seen[place.region], held <= from { continue }
             seen[place.region] = from
             places.append(`Object Code`.Place(region: place.region, offset: from, isExact: false))
+            pending += children(of: place.region, from: from)
             guard let content = memory[place.region] else { continue }
             let held = content.cells.filter { $0.key >= from & ~7 }.map({ $0.value }) + (content.rest.map { [$0] } ?? [])
             isSecret = isSecret || held.contains(where: { $0.isSecret })

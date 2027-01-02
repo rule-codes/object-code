@@ -4,5 +4,6 @@ extension `Object Code`.Image {
         let end: UInt64
         let bytes: [UInt8]
         let isCode: Bool
+        let isConstant: Bool
     }
 }

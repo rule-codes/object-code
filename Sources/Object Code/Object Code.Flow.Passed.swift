@@ -106,6 +106,7 @@ extension `Object Code`.Flow.Passed {
 extension `Object Code`.Flow.Passed {
     private func original(_ place: `Object Code`.Place, from address: UInt64) -> [`Object Code`.Place] {
         func moved(_ held: `Object Code`.Place) -> `Object Code`.Place {
+            if !place.isExact, place.offset < 0, held.offset >= `Object Code`.Place.elements { return held.movedBack }
             let copy = held.moved(by: place.offset)
             return place.isExact ? copy : copy.moved(within: place.reach)
         }
@@ -191,7 +192,7 @@ extension `Object Code`.Flow.Passed {
                 merged.cells[place] = isReplaced ? value : merged.cells[place]?.joined(value) ?? value
             }
             if let rest {
-                let from = content.from &+ target.offset
+                let from = max(content.from &+ target.offset, target.first)
                 if isReplaced, target.isExact, from <= merged.from, self.state.memory[region]?.rest != nil, let held = merged.rest {
                     merged.replace(held, by: rest, from: from)
                 } else {

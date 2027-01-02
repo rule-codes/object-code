@@ -33,6 +33,13 @@ extension `Object Code` {
 }
 
 extension `Object Code`.Effect {
+    var isMemory: Bool {
+        switch self {
+        case .load, .store: true
+        default: false
+        }
+    }
+
     var reads: [`Object Code`.Location] {
         switch self {
         case .constant, .bound, .compare, .order, .test: []

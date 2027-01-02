@@ -102,7 +102,13 @@ extension `Object Code`.Image {
             }
             guard let base = bases[index] else { continue }
             sections.append(
-                Section(start: base, end: base &+ section.size, bytes: Array(file.contents(of: section)), isCode: section.isExecutable)
+                Section(
+                    start: base,
+                    end: base &+ section.size,
+                    bytes: Array(file.contents(of: section)),
+                    isCode: section.isExecutable,
+                    isConstant: !section.isWritable && !section.isExecutable
+                )
             )
             for relocation in section.relocations where section.name != ".eh_frame" {
                 guard let target = target(relocation) else { continue }
@@ -154,7 +160,8 @@ extension `Object Code`.Image {
                 continue
             }
             let isCode = section.name == "__text" && section.segment == "__TEXT"
-            sections.append(Section(start: section.address, end: section.address &+ section.size, bytes: bytes, isCode: isCode))
+            let isConstant = section.segment == "__TEXT" && !isCode
+            sections.append(Section(start: section.address, end: section.address &+ section.size, bytes: bytes, isCode: isCode, isConstant: isConstant))
             guard section.name != "__eh_frame", section.name != "__compact_unwind" else { continue }
             var addend: Int64 = 0
             for relocation in section.relocations {

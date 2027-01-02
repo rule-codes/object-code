@@ -9,6 +9,7 @@ extension `Object Code`.Secret {
         case reallocation
         case copy(countsBytes: Bool)
         case comparison
+        case tag
         case spawn
         case unknown
     }
@@ -31,7 +32,7 @@ extension `Object Code`.Secret.Callee {
         case .first: return [given.first]
         case .second: return [given.second]
         case .reallocation: return [given.first, given.second]
-        case .copy, .comparison: return [given.first, given.second, given.third]
+        case .copy, .comparison, .tag: return [given.first, given.second, given.third]
 
         case .spawn:
             let task = `Object Code`.Call.Convention.task(isARM: isARM)
@@ -75,6 +76,7 @@ extension `Object Code`.Secret.Callee {
             "swift_arrayInitWithCopy", "swift_arrayInitWithTakeNoAlias", "swift_arrayInitWithTakeFrontToBack",
             "swift_arrayInitWithTakeBackToFront", "swift_arrayAssignWithCopyNoAlias",
         ] { table[name] = .copy(countsBytes: false) }
+        for name in ["swift_storeEnumTagMultiPayload", "swift_getEnumCaseMultiPayload"] { table[name] = .tag }
         for name in ["memcmp", "bcmp", "strcmp", "strncmp", "strlen"] { table[name] = .comparison }
         for name in [
             "abort", "exit", "__stack_chk_fail", "swift_unexpectedError", "swift_abortRetainUnowned",
