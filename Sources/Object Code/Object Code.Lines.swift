@@ -30,7 +30,7 @@ extension `Object Code`.Lines {
         guard let sequence = sequences.first(where: { $0.start <= address && address < $0.end }) else { return nil }
         let before = sequence.rows.prefix(max(0, sequence.rows.index(partitioning: { $0.address > address })))
         if let line = before.last?.line { return line }
-        return before.dropLast().reversed().prefix { $0.address >= start }.lazy.compactMap(\.line).first
+        return before.dropLast().reversed().prefix { $0.address >= start }.lazy.compactMap({ $0.line }).first
     }
 
     private static func line(of row: DWARF.Line.Row, in program: DWARF.Line.Program) -> `Object Code`.Line? {

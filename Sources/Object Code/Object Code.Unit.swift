@@ -103,7 +103,7 @@ extension `Object Code`.Unit {
             chosen[symbol.value] = symbol
         }
         let starts = chosen.sorted { $0.key < $1.key }
-        let ends = starts.dropFirst().map(\.key) + [text.address &+ text.size]
+        let ends = starts.dropFirst().map({ $0.key }) + [text.address &+ text.size]
         return zip(starts, ends).map { start, end in (start.value.name, start.value.isExternal, start.key, end) }
     }
 

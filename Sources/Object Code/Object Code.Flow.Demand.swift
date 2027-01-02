@@ -16,7 +16,7 @@ extension `Object Code`.Flow.Demand {
     }
 
     func first(_ region: `Object Code`.Region, from offset: Int64, through last: Int64) -> Int64? {
-        let start = spans[region]?.lazy.filter { $0.until > offset && $0.from <= last }.map(\.from).min()
+        let start = spans[region]?.lazy.filter { $0.until > offset && $0.from <= last }.map({ $0.from }).min()
         return start.map { max($0, offset & ~7) }
     }
 }

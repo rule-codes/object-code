@@ -9,5 +9,5 @@ extension `Object Code` {
 }
 
 extension `Object Code`.Address {
-    var locations: [`Object Code`.Location] { [base, index].compactMap(\.self) }
+    var locations: [`Object Code`.Location] { [base, index].compactMap({ $0 }) }
 }

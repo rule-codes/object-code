@@ -17,7 +17,7 @@ extension `Object Code`.Graph {
             let unit = try `Object Code`.Unit(object: object.label, file: file)
             units.append(`Object Code`.Image(unit: unit, file: file).called)
         }
-        let owners = units.map { unit in Self.owners(of: unit.functions.map(\.name)) }
+        let owners = units.map { unit in Self.owners(of: unit.functions.map({ $0.name })) }
         var indices: [[Int]] = []
         indices.reserveCapacity(units.count)
         var count = 0
@@ -55,7 +55,7 @@ extension `Object Code`.Graph {
 
     private static func entry(of name: String) -> String? {
         guard name.hasPrefix("$s") || name.hasPrefix("_$s") else { return nil }
-        if let resume = name.ranges(of: ".resume.").last, name[resume.upperBound...].allSatisfy(\.isNumber) {
+        if let resume = name.ranges(of: ".resume.").last, name[resume.upperBound...].allSatisfy({ $0.isNumber }) {
             return String(name[..<resume.lowerBound])
         }
         guard name.hasSuffix("_") else { return nil }
@@ -101,7 +101,7 @@ extension `Object Code`.Graph {
             }
             let isAllocating = calls.contains { Self.isFrameAllocation($0.target) }
             if isAllocating || calls.contains(where: { Self.isTaskStart($0.target) }) {
-                var called = Set(calls.map(\.target))
+                var called = Set(calls.map({ $0.target }))
                 for pointer in pointers[offset] ?? [] {
                     let site = `Object Code`.Unit.Site.symbol(name: pointer.symbol, isLocal: pointer.isLocal)
                     let target = Self.resolve(site, in: unit, owners: owners, indices: indices, local: local, exported: exported).target

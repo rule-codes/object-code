@@ -290,8 +290,8 @@ extension `Object Code`.Flow.Pass {
             return
         }
         var value = `Object Code`.Value(isSecret: held.isSecret || given.isSecret || isSecret)
-        value.limit = bounded.lazy.compactMap(\.bound).min()
-        value.room = bounded.lazy.compactMap(\.room).first
+        value.limit = bounded.lazy.compactMap({ $0.bound }).min()
+        value.room = bounded.lazy.compactMap({ $0.room }).first
         if let cap = [other, from].first(where: { state[$0].constant != nil }), let most = state[cap].constant {
             let capped = cap == other ? from : other
             if capped != into, state[capped].constant == nil, state[capped].places.isEmpty {
@@ -487,7 +487,7 @@ extension `Object Code`.Flow.Pass {
 
     private mutating func load(_ into: [`Object Code`.Location], _ source: `Object Code`.Value, width: Int, at address: UInt64) {
         if source.isSecret { report(.address, at: address) }
-        if source.places.isEmpty, state.memory.values.contains(where: \.isSecret) { report(.unknown(.pointer), at: address) }
+        if source.places.isEmpty, state.memory.values.contains(where: { $0.isSecret }) { report(.unknown(.pointer), at: address) }
         let word = into.count > 1 ? 8 : width
         let held = into.indices.map { index -> `Object Code`.Value in
             var value: `Object Code`.Value?
@@ -530,10 +530,11 @@ extension `Object Code`.Flow.Pass {
     private mutating func store(_ from: [`Object Code`.Location], _ target: `Object Code`.Value, width: Int, at address: UInt64) {
         if target.isSecret { report(.address, at: address) }
         let word = from.count > 1 ? 8 : width
+        let isEndless = target.places.contains(where: { $0.isEndless })
         for (index, location) in from.enumerated() {
             let value = state[location]
             if value.isSecret, target.places.isEmpty { report(.unknown(.pointer), at: address) }
-            if value.isSecret, target.places.contains(where: \.isEndless) { report(.unknown(.extent), at: address) }
+            if value.isSecret, isEndless { report(.unknown(.extent), at: address) }
             for place in target.places {
                 state.write(value, to: place.moved(by: Int64(index &* 8)), width: word, isAlone: target.places.count == 1)
             }
@@ -653,7 +654,7 @@ extension `Object Code`.Flow.Pass {
 
         case .copy(let countsBytes):
             if third.isSecret { report(.time, at: address) }
-            if first.places.contains(where: \.isEndless), reachesSecret(second) { report(.unknown(.extent), at: address) }
+            if first.places.contains(where: { $0.isEndless }), reachesSecret(second) { report(.unknown(.extent), at: address) }
             copy(second, to: first, count: countsBytes ? third.constant : nil)
             clobber()
             state[result] = first
