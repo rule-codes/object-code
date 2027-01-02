@@ -247,7 +247,12 @@ extension `Object Code`.Decoder.ARM {
             }
 
         case (1, 0b1011, _):
-            effects.append(.mix(general(0), inputs + [general(10)]))
+            guard isWide, bits(21, 3) == 0, bits(15, 1) == 0, general(10) != .zero else {
+                effects.append(.mix(general(0), inputs + [general(10)]))
+                return
+            }
+            effects.append(.mix(.scratch, inputs))
+            effects.append(.sum(general(0), general(10), .scratch))
 
         default:
             effects.append(.unknown(inputs + [general(0)]))

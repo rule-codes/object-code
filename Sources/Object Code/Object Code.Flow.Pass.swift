@@ -99,6 +99,8 @@ extension `Object Code`.Flow.Pass {
 
     private func refine(for successor: UInt64, from state: `Object Code`.State) -> `Object Code`.State? {
         if let isZero, let zero, let isNone = state[isZero].isNone(error: error), isNone != (successor == zero) { return nil }
+        var state = state
+        if let isZero, let zero, successor != zero, state[isZero].constant == nil { state[isZero].displacement = max(state[isZero].displacement, 1) }
         guard let (location, condition, limit, isLoop) = refined[successor], state[location].constant == nil else { return state }
         var next = state
         if let least = condition.least(against: limit), (0...`Object Code`.Bound.largest).contains(least) {
@@ -329,6 +331,7 @@ extension `Object Code`.Flow.Pass {
             state[location].isSecret = !mark.isRelease
         } else {
             if state[location].places.isEmpty { report(.unknown(.pointer), at: address) }
+            for place in mark.count.map({ state[.general($0)].places }) ?? [] where place.region.isGiven && !place.region.isMixed && !place.region.isDeepest { state.settle(place.region) }
             let count = mark.isRelease ? nil : mark.count.flatMap { state[.general($0)].bound }
             for place in state[location].places {
                 if let count, place.isExact, (1...`Object Code`.State.counted).contains(count) {

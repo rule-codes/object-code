@@ -390,7 +390,7 @@ extension `Object Code.Secret Tests`.Test.Unit {
 
     @Test(arguments: [
         "thrown", "result", "renewed", "below", "capped", "saved", "element", "counted", "locks", "witness",
-        "index", "elements", "handed", "tag", "number", "field",
+        "index", "elements", "handed", "tag", "number", "field", "last", "length", "stride",
     ])
     func `memory and exits that hold no secret stay apart from those that do`(function: String) throws {
         let object = `Object Code.Secret Fixture`.partedELFAArch64

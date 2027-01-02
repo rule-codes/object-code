@@ -76,6 +76,8 @@ extension `Object Code`.Region {
         }
     }
 
+    var isMixed: Bool { if case .loaded(let parent, let offset) = kind { offset == `Object Code`.Place.lowest || parent.isMixed } else { false } }
+
     var isInMetadata: Bool { if case .loaded(let parent, _) = kind { parent == .metadata || parent.isInMetadata } else { false } }
 
     var isResult: Bool { if case .loaded(let parent, _) = kind { parent == .result || parent.isResult } else { false } }

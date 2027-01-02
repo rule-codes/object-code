@@ -80,7 +80,7 @@ extension `Object Code`.State {
         value.least = value.least.flatMap { isHeld ? $0 &+ distance : nil }
         value.most = value.bound == nil && distance.magnitude <= `Object Code`.Bound.largest.magnitude ? highest.map { $0 &+ distance } : nil
         let displaced = value.displacement &+ distance
-        value.displacement = value.places.isEmpty && value.constant == nil && (0...`Object Code`.Bound.largest).contains(displaced) ? displaced : 0
+        value.displacement = value.constant == nil && (0...`Object Code`.Bound.largest).contains(displaced) ? displaced : 0
         value.room?.most &+= distance
         value.floor?.most &-= distance
         value.places = value.places.map { $0.moved(by: distance) }
@@ -136,9 +136,10 @@ extension `Object Code`.State {
             return value
         }
         let bases = bases(left, right)
+        let number = left.places.isEmpty || !left.isBase && right.isBase ? left : right.places.isEmpty || !right.isBase && left.isBase ? right : nil
         let distance = left.places.isEmpty ? left.bound : right.places.isEmpty ? right.bound : nil
         let symbol = left.places.isEmpty ? left.symbol : right.places.isEmpty ? right.symbol : nil
-        let low = (left.places.isEmpty ? left.lower : right.places.isEmpty ? right.lower : nil) ?? 0
+        let low = number?.lower ?? 0
         for place in bases {
             let named = low > 0 ? nil : symbol.map { place.named($0, within: distance) }
             value.insert(named ?? place.raised(by: low, within: distance))
@@ -164,6 +165,10 @@ extension `Object Code`.State {
         var value = `Object Code`.Value(isSecret: isSecret, limit: constant + 1)
         value.room = taken.symbol.map { `Object Code`.Room(symbol: $0, most: constant) }
         return value
+    }
+
+    mutating func settle(_ number: `Object Code`.Region) {
+        rename { value in value.places.removeAll { $0.region == number } }
     }
 
     mutating func raise(_ symbol: `Object Code`.Symbol, to least: Int64) {
