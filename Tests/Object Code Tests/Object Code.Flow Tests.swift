@@ -198,6 +198,23 @@ struct `Object Code.Flow Tests` {
         #expect(try F.verdict([("root", root), ("f", thrown)]).isClean == isClean)
     }
 
+    @Test(arguments: [(UInt8(0x75), true), (0x74, false)])
+    func `a thrown value stays apart in a function that takes the error register from its frame`(branch: UInt8, isClean: Bool) throws {
+        typealias F = `Object Code.Program Fixture`
+        typealias L = F.Line
+        let root = [
+            L(bytes: [0x45, 0x31, 0xE4], mark: "mark-word %rsi"), L(bytes: [0xE8, 11, 0, 0, 0]), L(bytes: [0x4D, 0x85, 0xE4]),
+            L(bytes: [branch, 5]), L(bytes: [0x48, 0x85, 0xC0]), L(bytes: [0x75, 0]), L(bytes: [0xC3]),
+        ]
+        let thrown = [
+            L(bytes: [0x4C, 0x89, 0x64, 0x24, 0xF8]), L(bytes: [0x48, 0x85, 0xD2]), L(bytes: [0x74, 11]), L(bytes: [0x48, 0x89, 0xF0]),
+            L(bytes: [0x41, 0xBC, 1, 0, 0, 0]), L(bytes: [0xEB, 10]), L(bytes: [0xB8, 3, 0, 0, 0]), L(bytes: [0x4C, 0x8B, 0x64, 0x24, 0xF8]),
+            L(bytes: [0xC3]),
+        ]
+        let verdict = try F.verdict(machine: 62, [("root", root), ("f", thrown)])
+        #expect(verdict.isClean == isClean, "\(verdict.findings)")
+    }
+
     @Test(arguments: [(UInt32(0xF940_23E9), true), (0xF940_17E9, false)])
     func `a write without a visible bound through a pointer to the frame ends at the frame`(load: UInt32, isClean: Bool) throws {
         typealias F = `Object Code.Program Fixture`

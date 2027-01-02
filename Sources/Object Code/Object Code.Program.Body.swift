@@ -66,9 +66,11 @@ extension `Object Code`.Program.Body {
     }
 
     private static func isRestoring(_ instruction: `Object Code`.Instruction, _ location: `Object Code`.Location, isARM: Bool) -> Bool {
-        instruction.effects.contains { effect in
+        let stack = `Object Code`.Call.Convention.stack(isARM: isARM)
+        let isPopped = instruction.effects.contains(.offset(stack, stack, 8))
+        return instruction.effects.contains { effect in
             switch effect {
-            case .move(let into, let from): !isARM && into == location && from == .scratch
+            case .move(let into, let from): !isARM && isPopped && into == location && from == .scratch
             case .load(let into, let address, _): isARM && into.contains(location) && address.base == .scratch
             default: false
             }
