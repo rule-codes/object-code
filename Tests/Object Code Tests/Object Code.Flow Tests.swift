@@ -246,6 +246,23 @@ struct `Object Code.Flow Tests` {
         #expect(try F.verdict(machine: 62, [("root", lines)]).isClean)
     }
 
+    @Test
+    func `a continuation belongs to the first of two functions that share its name`() throws {
+        typealias F = `Object Code.Program Fixture`
+        let verdict = try F.verdict([
+            (
+                "f",
+                [
+                    F.a(0x9000_0008, names: "fTQ0_", mark: "mark-word x23"), F.a(0xA900_22D6), F.a(0xF900_0AD7),
+                    F.a(0x1400_0000, names: "swift_task_switch"),
+                ]
+            ),
+            ("f", [Self.ret]),
+            ("fTQ0_", [F.a(0xF940_0AC5), F.a(0xB500_0025), Self.ret]),
+        ])
+        #expect(verdict.findings.map(\.kind) == [.branch])
+    }
+
     @Test(arguments: `Object Code.Flow Fixture`.lines(`Object Code.Flow Fixture`.verdictsARM64))
     func `each arm64 function gives the verdict its name states`(expected: String) throws {
         let name = String(expected.prefix { $0 != ":" })
