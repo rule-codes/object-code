@@ -20,9 +20,8 @@ extension `Object Code`.State {
     func throwing(isARM: Bool) -> Bool? {
         let location = `Object Code`.Call.Convention.error(isARM: isARM)
         let error = self[location]
-        if let constant = error.constant { return constant != 0 }
-        guard !error.isLost, error.bound == nil, !error.places.isEmpty else { return nil }
-        if error == `Object Code`.Value(`Object Code`.Place(region: .entry(location), offset: 0, isExact: true)) { return false }
+        if let isNone = error.isNone(error: location) { return !isNone }
+        guard error.constant == nil, !error.isLost, error.bound == nil, !error.places.isEmpty else { return nil }
         return error.places.allSatisfy { $0.region.isAllocation && $0.isExact } ? true : nil
     }
 
@@ -74,6 +73,7 @@ extension `Object Code`.State {
         value.limit = `Object Code`.Bound.moved(value.limit, by: distance)
         if distance != 0 {
             value.symbol = nil
+            value.capped = nil
             value.secretBytes = Self.carried(value.secretBytes)
         }
         let isHeld = (0...`Object Code`.Bound.largest).contains(distance)
@@ -164,11 +164,19 @@ extension `Object Code`.State {
         return value
     }
 
+    mutating func raise(_ symbol: `Object Code`.Symbol, to least: Int64) {
+        rename { value in
+            guard let cap = value.capped, cap.symbol == symbol else { return }
+            value.least = max(value.least ?? 0, min(least, cap.most))
+        }
+    }
+
     mutating func forget(_ symbol: `Object Code`.Symbol) {
         rename { value in
             if value.symbol == symbol { value.symbol = nil }
             if value.room?.symbol == symbol { value.room = nil }
             if value.floor?.symbol == symbol { value.floor = nil }
+            if value.capped?.symbol == symbol { value.capped = nil }
             for index in value.places.indices where value.places[index].symbol == symbol { value.places[index].symbol = nil }
         }
     }
@@ -179,6 +187,7 @@ extension `Object Code`.State {
             value.symbol = nil
             value.room = nil
             value.floor = nil
+            value.capped = nil
             for index in value.places.indices { value.places[index].symbol = nil }
         }
         return state
@@ -218,8 +227,8 @@ extension `Object Code`.State {
 
     private static func bases(_ left: `Object Code`.Value, _ right: `Object Code`.Value) -> [`Object Code`.Place] {
         let places = left.places + right.places
-        let known = places.filter { !$0.region.isLoaded }
-        return known.isEmpty ? places : known
+        let (isLeft, isRight) = (left.isBase, right.isBase)
+        return isLeft == isRight ? isLeft ? places.filter { !$0.region.isLoaded } : places : isLeft ? left.places : right.places
     }
 
     static func difference(_ left: `Object Code`.Value, _ right: `Object Code`.Value) -> `Object Code`.Value {
@@ -229,6 +238,10 @@ extension `Object Code`.State {
             value.room = room
             value.limit = room.most >= 0 && room.most < `Object Code`.Bound.largest ? room.most + 1 : nil
         }
+        if left.places.isEmpty, right.places.isEmpty, value.bound == nil, let least = left.least, let bound = left.bound, let taken = right.bound, taken - 1 <= least {
+            value.limit = bound
+            value.least = least - (taken - 1)
+        }
         if left.places.isEmpty, right.places.isEmpty, value.bound == nil, right.bound != nil { value.most = left.highest }
         for place in left.places { value.insert(place.movedBack) }
         return value
@@ -236,6 +249,8 @@ extension `Object Code`.State {
 }
 
 extension `Object Code`.State {
+    private static let count: Int64 = 16
+
     func read(_ place: `Object Code`.Place, width: Int) -> `Object Code`.Value {
         let content = memory[place.region] ?? `Object Code`.Content()
         let isWhole = width == 8 && place.offset & 7 == 0
@@ -248,9 +263,10 @@ extension `Object Code`.State {
             value.isSecret = value.isSecret
             return isWhole ? value : `Object Code`.Value(isSecret: value.isSecret)
         }
+        if place.region == .emptyArray, place.offset == Self.count { return `Object Code`.Value(constant: 0) }
         let first = place.offset & ~7
         var value = content.cells[first] ?? `Object Code`.Content.absent(place.region, first) ?? .open
-        if let rest = content.covers(first, in: place.region) ?? content.covers(place.offset, in: place.region) { value = value.joined(rest) }
+        if !content.isSaved(first, in: place.region), let rest = content.covers(first, in: place.region) ?? content.covers(place.offset, in: place.region) { value = value.joined(rest) }
         guard !isWhole else { return value }
         let last = (place.offset &+ Int64(width) &- 1) & ~7
         let next = last == first ? 0 : (content.cells[last]?.secretBytes ?? 0) | (content.covers(last, in: place.region)?.secretBytes ?? 0)
@@ -327,6 +343,13 @@ extension `Object Code`.State {
             for offset in content.cells.keys where offset >= place.offset { content.cells[offset]?.isSecret = false }
         }
         memory[place.region] = content
+    }
+
+    func holdsSecret(at value: `Object Code`.Value) -> Bool {
+        value.places.contains { place in
+            guard let content = memory[place.region] else { return false }
+            return content.rest?.isSecret == true || content.cells.contains { $0.key >= place.offset & ~7 && $0.value.isSecret }
+        }
     }
 
     func reach(_ value: `Object Code`.Value) -> (isSecret: Bool, places: [`Object Code`.Place]) {

@@ -85,6 +85,8 @@ extension `Object Code`.Secret.Callee {
             "swift_task_switch", "swift_task_dealloc", "swift_task_future_wait", "swift_task_future_wait_throwing", "swift_asyncLet_get",
             "swift_asyncLet_finish", "swift_continuation_init", "swift_continuation_await", "_swift_implicitisolationactor_to_executor_cast",
             "$sScTss5NeverORszABRs_rlE5yieldyyYaFZ",
+            "$s15Synchronization12_MutexHandleV6lockeds6UInt32VvgZ", "$s15Synchronization12_MutexHandleV8unlockeds6UInt32VvgZ",
+            "$s15Synchronization12_MutexHandleV9_lockSlowyyF", "$s15Synchronization12_MutexHandleV11_unlockSlowyyF",
         ] { table[name] = .harmless }
         for name in ["free", "swift_stdlib_random", "swift_task_isCurrentExecutor", "clock_gettime", "getrandom", "getentropy", "arc4random_buf"] {
             table[name] = .harmless

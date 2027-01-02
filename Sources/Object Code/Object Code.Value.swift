@@ -9,6 +9,7 @@ extension `Object Code` {
         var symbol: `Object Code`.Symbol?
         var room: `Object Code`.Room?
         var floor: `Object Code`.Room?
+        var capped: `Object Code`.Room?
         var places: [Place] = []
     }
 }
@@ -38,6 +39,13 @@ extension `Object Code`.Value {
         set { secretBytes = newValue ? .max : 0 }
     }
 
+    var isSavedRegister: Bool {
+        guard places.count == 1, !isSecret, places[0].isExact, places[0].offset == 0, case .entry(let location) = places[0].region.kind else { return false }
+        return `Object Code`.Call.Convention.isNeverGiven(location)
+    }
+
+    var isBase: Bool { places.contains { !$0.region.isLoaded } }
+
     var isGlobal: Bool { places.count == 1 && places[0].isExact && places[0].region.isGlobal }
 
     func secret(_ isSecret: Bool) -> Self {
@@ -57,6 +65,12 @@ extension `Object Code`.Value {
 
     private var lowest: Int64? { least ?? constant.flatMap { (1...`Object Code`.Bound.largest).contains($0) ? $0 : nil } }
 
+    func isNone(error: `Object Code`.Location) -> Bool? {
+        if let constant { return constant == 0 ? true : (1...`Object Code`.Bound.largest).contains(constant) ? false : nil }
+        if limit == 1 || self == Self(`Object Code`.Place(region: .entry(error), offset: 0, isExact: true)) { return true }
+        return least.map({ $0 > 0 }) == true ? false : nil
+    }
+
     var unbounded: Self {
         var value = self
         value.constant = nil
@@ -66,6 +80,7 @@ extension `Object Code`.Value {
         value.symbol = nil
         value.room = nil
         value.floor = nil
+        value.capped = nil
         return value
     }
 
@@ -90,6 +105,7 @@ extension `Object Code`.Value {
         if symbol != other.symbol { value.symbol = nil }
         if room != other.room { value.room = nil }
         if floor != other.floor { value.floor = nil }
+        if capped != other.capped { value.capped = nil }
         if value.isLost { value.places = [] }
         for place in other.places { value.insert(place) }
         return value

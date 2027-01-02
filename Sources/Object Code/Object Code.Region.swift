@@ -19,6 +19,7 @@ extension `Object Code`.Region: Hashable {
 extension `Object Code`.Region {
     static let frame = Self(.frame)
     static let metadata = Self(.symbol("type metadata"))
+    static let result = Self(.symbol("result of a call that is not followed"))
     static let emptyArray = Self(.symbol("_swiftEmptyArrayStorage"))
 
     static func entry(_ location: `Object Code`.Location) -> Self { Self(.entry(location)) }
@@ -34,14 +35,26 @@ extension `Object Code`.Region {
         }
     }
 
+    func isAllocated(from caller: UInt64) -> Bool { if case .allocation(_, caller) = kind { true } else { false } }
+
     var earlier: Self { if case .allocation(let site, _) = kind { Self(.earlier(site)) } else { self } }
 
-    var isDestroyer: Bool {
-        guard case .loaded(let witnesses, 8) = kind, case .loaded(let type, -8) = witnesses.kind, case .symbol(let name) = type.kind else {
-            return false
-        }
-        return type == .metadata || (name.hasPrefix("$s") || name.hasPrefix("_$s")) && name.hasSuffix("N")
+    var witness: String? {
+        guard case .loaded(let witnesses, let offset) = kind, case .loaded(let type, Self.table) = witnesses.kind, case .symbol(let name) = type.kind,
+            type == .metadata || (name.hasPrefix("$s") || name.hasPrefix("_$s")) && name.hasSuffix("N")
+        else { return nil }
+        return Self.witnesses[offset]
     }
+
+    static let destroyer = "swift_release"
+
+    private static let witnesses: [Int64: String] = [
+        8: destroyer,
+        16: "swift_arrayInitWithCopy",
+        24: "swift_arrayAssignWithCopyNoAlias",
+        32: "swift_arrayInitWithTakeNoAlias",
+        40: "swift_arrayInitWithTakeNoAlias",
+    ]
 
     var isOwn: Bool { self == .frame || self == .emptyArray || isAllocation }
 
@@ -63,6 +76,8 @@ extension `Object Code`.Region {
         }
     }
 
+    var isResult: Bool { if case .loaded(let parent, _) = kind { parent == .result || parent.isResult } else { false } }
+
     var isLoaded: Bool { if case .loaded = kind { true } else { false } }
 
     var isFromCaller: Bool {
@@ -82,5 +97,7 @@ extension `Object Code`.Region {
 
     var isDeepest: Bool { kind.depth == 2 }
 
-    func loaded(at offset: Int64) -> Self { isDeepest ? self : Self(.loaded(self, offset)) }
+    private static let table: Int64 = -8
+
+    func loaded(at offset: Int64) -> Self { isGiven && offset == Self.table ? Self.metadata.loaded(at: offset) : isDeepest ? self : Self(.loaded(self, offset)) }
 }

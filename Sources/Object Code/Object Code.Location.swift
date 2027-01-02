@@ -17,6 +17,8 @@ extension `Object Code`.Location {
     static let right = Self(index: 101)
     static let all = (0..<110).map(Self.init(index:))
 
+    var isGeneral: Bool { index < 32 }
+
     static func general(_ register: Int) -> Self { Self(index: register & 31) }
     static func low(_ register: Int) -> Self { Self(index: 32 &+ (register & 31)) }
     static func high(_ register: Int) -> Self { Self(index: 64 &+ (register & 31)) }

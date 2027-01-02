@@ -80,6 +80,7 @@ extension `Object Code`.Flow.Passed {
             guard let content = caller.memory[place.region], region == .frame || interesting.contains(place.region) else { continue }
             for (offset, value) in content.cells where matters(value, in: region) {
                 if place.isExact {
+                    if place.region == .frame, region != .frame, offset < place.offset & ~7 { continue }
                     let at = offset &- place.offset & ~7
                     guard demanded.contains(region, at) else { continue }
                     var value = passed(value, at: at)
@@ -184,6 +185,7 @@ extension `Object Code`.Flow.Passed {
                 }
                 if target.region == .frame, target.offset < 0, moved.offset >= 0 { continue }
                 let place = moved.offset & ~7
+                if merged.isSaved(place, in: target.region) { continue }
                 var value = value
                 if moved.offset != place { value.isSecret = value.isSecret }
                 merged.cells[place] = isReplaced ? value : merged.cells[place]?.joined(value) ?? value

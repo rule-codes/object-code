@@ -387,4 +387,20 @@ extension `Object Code.Secret Tests`.Test.Unit {
         #expect(repaired.isClean, "\(repaired.findings)")
         #expect(verdicts.first { $0.function == work.function + "_leak" }?.findings.map(\.kind) == [.branch])
     }
+
+    @Test(arguments: [
+        "thrown", "result", "renewed", "below", "capped", "saved", "element", "counted", "locks", "witness",
+    ])
+    func `memory and exits that hold no secret stay apart from those that do`(function: String) throws {
+        let object = `Object Code.Secret Fixture`.partedELFAArch64
+        let repaired = try `Object Code.Secret Tests`.verdict(function + "_repaired", in: object)
+        #expect(repaired.isClean, "\(repaired.findings)")
+        #expect(try !`Object Code.Secret Tests`.verdict(function + "_leak", in: object).isClean)
+    }
+
+    @Test
+    func `a count that may be smaller than what is taken from it has no lower bound`() throws {
+        let verdict = try `Object Code.Secret Tests`.verdict("capped_short_leak", in: `Object Code.Secret Fixture`.partedELFAArch64)
+        #expect(verdict.unknowns.map(\.kind) == [.unknown(.extent)])
+    }
 }

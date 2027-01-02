@@ -35,6 +35,10 @@ extension `Object Code`.Call.Convention {
         (isARM ? [0, 1, 2, 3, 4, 5, 6, 7, 21] : [0, 2, 1, 8, 12]).map(`Object Code`.Location.general) + vectors(isARM: isARM)
     }
 
+    private static let given = Set([true, false].flatMap { arguments(isARM: $0) + [context(isARM: $0), stack(isARM: $0)] })
+
+    static func isNeverGiven(_ location: `Object Code`.Location) -> Bool { location.isGeneral && !given.contains(location) }
+
     static func clobbered(isARM: Bool) -> [`Object Code`.Location] {
         (isARM ? Array(0...18) : [0, 1, 2, 6, 7, 8, 9, 10, 11]).map(`Object Code`.Location.general)
             + (0..<32).flatMap { `Object Code`.Location.Lanes(register: $0).all }

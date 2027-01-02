@@ -23,7 +23,7 @@ extension `Object Code`.Content {
         guard let reach = place.reach, reach <= (region.isAllocation ? 64 : 1024) else { return spread(value, from: place.offset) }
         var narrow = width == 8 ? value : `Object Code`.Value()
         narrow.isSecret = value.isSecret
-        for offset in stride(from: place.offset & ~7, to: place.until &+ Int64(width) &- 1, by: 8) {
+        for offset in stride(from: place.offset & ~7, to: place.until &+ Int64(width) &- 1, by: 8) where !isSaved(offset, in: region) {
             cells[offset] = (cells[offset] ?? Self.absent(region, offset) ?? .open).joined(narrow)
         }
     }
@@ -33,6 +33,10 @@ extension `Object Code`.Content {
         joined.isSecret = value.isSecret
         rest = nil
         spread(joined, from: offset)
+    }
+
+    func isSaved(_ offset: Int64, in region: `Object Code`.Region) -> Bool {
+        region == .frame && offset < 0 && cells[offset]?.isSavedRegister == true
     }
 
     func covers(_ offset: Int64, in region: `Object Code`.Region) -> `Object Code`.Value? {
