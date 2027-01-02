@@ -5,6 +5,7 @@ extension `Object Code` {
         var constant: Int64?
         var limit: Int64?
         var least: Int64?
+        var most: Int64?
         var symbol: `Object Code`.Symbol?
         var room: `Object Code`.Room?
         var floor: `Object Code`.Room?
@@ -52,11 +53,16 @@ extension `Object Code`.Value {
         return constant >= 0 && constant < `Object Code`.Bound.largest ? constant + 1 : nil
     }
 
+    var highest: Int64? { bound.map { $0 &- 1 } ?? most }
+
+    private var lowest: Int64? { least ?? constant.flatMap { (1...`Object Code`.Bound.largest).contains($0) ? $0 : nil } }
+
     var unbounded: Self {
         var value = self
         value.constant = nil
         value.limit = nil
         value.least = nil
+        value.most = nil
         value.symbol = nil
         value.room = nil
         value.floor = nil
@@ -79,7 +85,8 @@ extension `Object Code`.Value {
             value.constant = nil
             value.limit = `Object Code`.Bound.grown(bound, other.bound, limits: limits)
         }
-        if least != other.least { value.least = nil }
+        value.most = value.bound == nil ? highest.flatMap { held in other.highest.flatMap { `Object Code`.Bound.grown(held, $0) } } : nil
+        value.least = lowest.flatMap { held in other.lowest.map { min(held, $0) } }
         if symbol != other.symbol { value.symbol = nil }
         if room != other.room { value.room = nil }
         if floor != other.floor { value.floor = nil }

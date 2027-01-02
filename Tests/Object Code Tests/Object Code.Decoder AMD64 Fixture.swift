@@ -162,7 +162,7 @@ extension `Object Code.Decoder Fixture` {
         Case("shl $3, %rsi", "48 c1 e6 03", before: "rsi", after: "flags rsi"),
         Case("mov $1, %ecx; shl $1, %ecx; mov %rsi, (%rsp,%rcx,8)", "b9 01 00 00 00 d1 e1 48 89 34 cc", before: "rsi", after: "rsi m2"),
         Case("mov $1, %ecx; shl $2, %ecx; mov %rsi, (%rsp,%rcx,8)", "b9 01 00 00 00 c1 e1 02 48 89 34 cc", before: "rsi", after: "rsi m4"),
-        Case("mov $1, %ecx; shr $1, %ecx; mov %rsi, (%rsp,%rcx,8)", "b9 01 00 00 00 d1 e9 48 89 34 cc", before: "rsi", after: "!extent rsi m0 m1 m2 m3 m4 m5 m6 m7"),
+        Case("mov $1, %ecx; shr $1, %ecx; mov %rsi, (%rsp,%rcx,8)", "b9 01 00 00 00 d1 e9 48 89 34 cc", before: "rsi", after: "rsi m0"),
         Case("shl %cl, %rdx", "48 d3 e2", before: "rcx", after: "flags rcx rdx"),
         Case("shl $3, %rdx", "48 c1 e2 03", before: "rcx", after: "rcx"),
         Case("shlq $3, 8(%rsp)", "48 c1 64 24 08 03", before: "rsi", after: "rsi"),

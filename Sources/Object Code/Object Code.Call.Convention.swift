@@ -3,6 +3,8 @@ extension `Object Code`.Call {
 }
 
 extension `Object Code`.Call.Convention {
+    static let alignment: Int64 = 16
+
     static func stack(isARM: Bool) -> `Object Code`.Location { .general(isARM ? 31 : 4) }
 
     static func context(isARM: Bool) -> `Object Code`.Location { .general(isARM ? 22 : 14) }

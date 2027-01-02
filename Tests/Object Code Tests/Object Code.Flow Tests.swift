@@ -187,6 +187,41 @@ struct `Object Code.Flow Tests` {
         #expect(verdict.findings.map(\.kind) == [.branch])
     }
 
+    @Test(arguments: [(0x14, true), (0x18, false)])
+    func `what a function throws stays apart from what it returns`(probe: Int, isClean: Bool) throws {
+        typealias F = `Object Code.Program Fixture`
+        let root = [
+            F.a(0xD280_0015, mark: "mark-word x1"), F.a(0xAA1E_03F3), F.a(0x9400_0000, names: "f"),
+            F.a(probe == 0x14 ? 0xB500_0055 : 0xB400_0055), F.a(0xB500_0020), F.a(0xAA13_03FE), Self.ret,
+        ]
+        let thrown = [F.a(0xB500_0082), F.a(0xAA01_03E0), F.a(0xD280_0035), F.a(0x1400_0002), F.a(0xD280_0060), Self.ret]
+        #expect(try F.verdict([("root", root), ("f", thrown)]).isClean == isClean)
+    }
+
+    @Test(arguments: [(UInt32(0xF940_23E9), true), (0xF940_17E9, false)])
+    func `a write without a visible bound through a pointer to the frame ends at the frame`(load: UInt32, isClean: Bool) throws {
+        typealias F = `Object Code.Program Fixture`
+        let root = [
+            F.a(0xD101_03FF, mark: "mark-word x1"), F.a(0xF900_1BFE), F.a(0x9100_03E0), F.a(0x9400_0000, names: "f"),
+            F.a(load), F.a(0xB500_0029), F.a(0x9101_03FF), Self.ret,
+        ]
+        let writer = [F.a(0xD280_0008), F.a(0xF828_6801), F.a(0x9100_2108), F.a(0xF940_0049), F.a(0xEB09_011F), F.a(0x54FF_FF81), Self.ret]
+        let verdict = try F.verdict([("root", root), ("f", writer)])
+        #expect(verdict.isClean == isClean, "\(verdict.findings)")
+    }
+
+    @Test
+    func `a recursion that moves its pointer on at each call to itself ends`() throws {
+        typealias F = `Object Code.Program Fixture`
+        let words: [UInt32] = [
+            0xB400_0222, 0xD100_83FF, 0xA900_03FE, 0xA901_07F3, 0xF900_0001, 0xF940_0042, 0xAA02_03F3, 0x9100_2000, 0x9400_0000, 0xA940_87E0, 0xF940_0FE1, 0xAA13_03E2, 0x9100_4000, 0x9400_0000,
+            0xA940_03FE, 0xF940_0BF3, 0x9100_83FF, 0xD65F_03C0,
+        ]
+        let deep = words.map { word in F.a(word, names: word == 0x9400_0000 ? "deep" : nil) }
+        let root = [F.a(0xAA1E_03F4, mark: "mark-word x1"), F.a(0x9400_0000, names: "deep"), F.a(0xAA14_03FE), Self.ret]
+        #expect(try F.verdict([("root", root), ("deep", deep)]).findings.isEmpty)
+    }
+
     @Test
     func `the low byte of a known constant stays known`() throws {
         typealias F = `Object Code.Program Fixture`

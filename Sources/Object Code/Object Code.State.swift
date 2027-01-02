@@ -17,6 +17,21 @@ extension `Object Code`.State {
         set { if location != .zero { registers[location.index] = newValue } }
     }
 
+    func throwing(isARM: Bool) -> Bool? {
+        let location = `Object Code`.Call.Convention.error(isARM: isARM)
+        let error = self[location]
+        if let constant = error.constant { return constant != 0 }
+        guard !error.isLost, error.bound == nil, !error.places.isEmpty else { return nil }
+        if error == `Object Code`.Value(`Object Code`.Place(region: .entry(location), offset: 0, isExact: true)) { return false }
+        return error.places.allSatisfy { $0.region.isAllocation && $0.isExact } ? true : nil
+    }
+
+    func joined(after previous: Self?) -> Self {
+        guard var state = previous else { return self }
+        _ = state.join(self)
+        return state
+    }
+
     mutating func join(_ other: Self, limits: [Int64] = []) -> Bool {
         guard self != other else { return false }
         var isChanged = false
@@ -53,6 +68,7 @@ extension `Object Code`.State {
     }
 
     static func offset(_ value: `Object Code`.Value, by distance: Int64) -> `Object Code`.Value {
+        let highest = value.highest
         var value = value
         value.constant = value.constant.map { $0 &+ distance }
         value.limit = `Object Code`.Bound.moved(value.limit, by: distance)
@@ -60,8 +76,9 @@ extension `Object Code`.State {
             value.symbol = nil
             value.secretBytes = Self.carried(value.secretBytes)
         }
-        let isHeld = value.bound != nil && (0...`Object Code`.Bound.largest).contains(distance)
-        value.least = value.least.flatMap { isHeld ? $0 + distance : nil }
+        let isHeld = (0...`Object Code`.Bound.largest).contains(distance)
+        value.least = value.least.flatMap { isHeld ? $0 &+ distance : nil }
+        value.most = value.bound == nil && distance.magnitude <= `Object Code`.Bound.largest.magnitude ? highest.map { $0 &+ distance } : nil
         value.room?.most &+= distance
         value.floor?.most &-= distance
         value.places = value.places.map { $0.moved(by: distance) }
@@ -77,8 +94,13 @@ extension `Object Code`.State {
             constant: value.constant.map { $0 &* factor },
             limit: `Object Code`.Bound.scaled(value.limit, by: factor)
         )
-        if result.limit != nil, factor > 0 { result.least = value.least.map { $0 &* factor } }
+        if (1...`Object Code`.Bound.largest).contains(factor) { result.least = value.least.map { $0 &* factor } }
         return result
+    }
+
+    static func shrunk(_ value: `Object Code`.Value, by distance: Int64) -> `Object Code`.Value {
+        let constant = value.constant.flatMap { $0 >= 0 ? $0 >> distance : nil }
+        return `Object Code`.Value(isSecret: value.isSecret, constant: constant, limit: constant == nil ? value.bound.map { ($0 &- 1) >> distance &+ 1 } : nil)
     }
 
     static func extent(_ count: `Object Code`.Value, of size: Int64) -> `Object Code`.Value {
@@ -207,6 +229,7 @@ extension `Object Code`.State {
             value.room = room
             value.limit = room.most >= 0 && room.most < `Object Code`.Bound.largest ? room.most + 1 : nil
         }
+        if left.places.isEmpty, right.places.isEmpty, value.bound == nil, right.bound != nil { value.most = left.highest }
         for place in left.places { value.insert(place.movedBack) }
         return value
     }
@@ -227,10 +250,10 @@ extension `Object Code`.State {
         }
         let first = place.offset & ~7
         var value = content.cells[first] ?? `Object Code`.Content.absent(place.region, first) ?? .open
-        if let rest = content.covers(first) ?? content.covers(place.offset) { value = value.joined(rest) }
+        if let rest = content.covers(first, in: place.region) ?? content.covers(place.offset, in: place.region) { value = value.joined(rest) }
         guard !isWhole else { return value }
         let last = (place.offset &+ Int64(width) &- 1) & ~7
-        let next = last == first ? 0 : (content.cells[last]?.secretBytes ?? 0) | (content.covers(last)?.secretBytes ?? 0)
+        let next = last == first ? 0 : (content.cells[last]?.secretBytes ?? 0) | (content.covers(last, in: place.region)?.secretBytes ?? 0)
         var narrow = `Object Code`.Value(constant: place.offset == first ? value.constant : nil)
         if width <= 8 {
             let both = UInt32(value.secretBytes) | UInt32(next) << 8
@@ -378,6 +401,7 @@ extension `Object Code`.State {
             var content = content
             content.cells = content.cells.mapValues { $0.unbounded }
             content.rest = content.rest.map { $0.unbounded }
+            if let held = previous?.memory[region], region != .frame, !region.isGlobal { content = content.grown(past: held) }
             state.memory[region] = content
         }
         return state

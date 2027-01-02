@@ -51,7 +51,7 @@ extension `Object Code`.Program.Body.Loop {
             guard let floor = start.floor, (0...`Object Code`.Bound.largest).contains(floor.most) else { return nil }
             return max(floor.most / step, 1)
         }
-        guard let bound = start.bound, bound <= `Object Code`.Bound.largest, step >= -`Object Code`.Bound.largest else { return nil }
+        guard let bound = start.highest.map({ $0 &+ 1 }), bound <= `Object Code`.Bound.largest, step >= -`Object Code`.Bound.largest else { return nil }
         if let constant = start.constant, !(constant &+ distance).isMultiple(of: step) { return nil }
         return max(bound &- 1 &+ distance, 0) / -step &+ 1
     }

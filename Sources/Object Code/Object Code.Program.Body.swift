@@ -9,6 +9,7 @@ extension `Object Code`.Program {
         let tails: [UInt64: ArraySlice<`Object Code`.Instruction>]
         let leaders: Set<UInt64>
         let isComplete: Bool
+        let isThrowing: Bool
         let limits: [Int64]
     }
 }
@@ -50,8 +51,9 @@ extension `Object Code`.Program.Body {
             tails: tails,
             leaders: leaders,
             isComplete: isComplete,
+            isThrowing: !instructions.contains { Self.isRestoring($0, `Object Code`.Call.Convention.error(isARM: image.isARM), isARM: image.isARM) },
             limits: Set(
-                instructions.lazy.flatMap(\.effects).compactMap { effect in
+                instructions.lazy.flatMap({ $0.effects }).compactMap { effect in
                     switch effect {
                     case .compare(_, let limit): limit
                     case .bound(_, let limit) where limit <= `Object Code`.Bound.largest: limit
@@ -61,6 +63,16 @@ extension `Object Code`.Program.Body {
                 }
             ).sorted()
         )
+    }
+
+    private static func isRestoring(_ instruction: `Object Code`.Instruction, _ location: `Object Code`.Location, isARM: Bool) -> Bool {
+        instruction.effects.contains { effect in
+            switch effect {
+            case .move(let into, let from): !isARM && into == location && from == .scratch
+            case .load(let into, let address, _): isARM && into.contains(location) && address.base == .scratch
+            default: false
+            }
+        }
     }
 
     private static func isNamedAsync(_ name: String) -> Bool {
@@ -123,7 +135,7 @@ extension `Object Code`.Program.Body {
 
     private var parts: [Function] { [function] + resumed }
 
-    var starts: [UInt64] { parts.map(\.start) }
+    var starts: [UInt64] { parts.map({ $0.start }) }
 
     private func part(holding address: UInt64) -> Function? { parts.first { $0.start <= address && address < $0.end } }
 
@@ -226,7 +238,7 @@ extension `Object Code`.Program.Body {
                 for leader in leaders where tails[leader] != nil { flow(dispatched, to: leader) }
             }
         }
-        reading.local = Set(jumps.filter(\.value).keys)
+        reading.local = Set(jumps.filter({ $0.value }).keys)
         return reading
     }
 }

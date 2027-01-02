@@ -97,7 +97,7 @@ extension `Object Code`.Decoder.ARM {
                     !isWide || bits(29, 2) == 2
                         ? .mix(into, [general(5)])
                         : isCommon
-                            ? .common(into, [general(5)], mask: kept.map(Int64.init(bitPattern:)) ?? -1) : .mask(into, [general(5)])
+                            ? .common(into, [general(5)], mask: kept.map(Int64.init(bitPattern:)) ?? -1) : .set(into, general(5), bits: mask ?? 0)
                 )
             }
             if bits(29, 2) == 0 || isTest, let mask, mask < `Object Code`.Bound.largest { effects.append(.bound(into, mask + 1)) }
@@ -138,7 +138,8 @@ extension `Object Code`.Decoder.ARM {
         } else if rotation == 0, last >= 31 {
             effects.append(.narrow(general(0), general(5)))
         } else {
-            effects.append(.mix(general(0), [general(5)]))
+            let isShrink = last == size - 1 || (bits(29, 2) == 2 && last >= rotation)
+            effects.append(isShrink ? .shrink(general(0), general(5), by: Int64(rotation)) : .mix(general(0), [general(5)]))
             if bits(29, 2) == 2, last >= rotation, last - rotation < 16 { effects.append(.bound(general(0), 1 << Int64(last - rotation + 1))) }
         }
     }
@@ -210,7 +211,7 @@ extension `Object Code`.Decoder.ARM {
                 let isLeft = isExtended || bits(22, 2) == 0
                 let factor = Int64(1) << Int64(amount)
                 let given = isExtended ? extended(16) : general(16)
-                if isScaled { effects.append(isLeft ? .scale(.scratch, given, factor) : .mix(.scratch, [given])) }
+                if isScaled { effects.append(isLeft ? .scale(.scratch, given, factor) : .shrink(.scratch, given, by: Int64(amount))) }
                 let right = isScaled ? `Object Code`.Location.scratch : given
                 effects.append(bits(30, 1) == 1 ? .difference(into, left, right) : .sum(into, left, right))
             }
@@ -231,10 +232,8 @@ extension `Object Code`.Decoder.ARM {
         case (1, 0b1010, 0b100):
             let isPlain = isWide && bits(30, 1) == 0 && bits(10, 1) == 0
             let condition = `Object Code`.Condition(aarch64: bits(12, 4))
-            if isPlain, let condition, general(0) == inputs[1] {
-                effects.append(.select(general(0), inputs[0], when: condition))
-            } else if isPlain, let condition, general(0) == inputs[0] {
-                effects.append(.select(general(0), inputs[1], when: condition.opposite))
+            if isPlain, let condition {
+                effects.append(.select(general(0), inputs[0], or: inputs[1], when: condition))
             } else {
                 effects.append(isPlain ? .choose(general(0), inputs, by: [.flags]) : .mix(general(0), inputs + [.flags]))
             }

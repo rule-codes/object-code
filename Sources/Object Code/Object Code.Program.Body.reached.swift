@@ -41,8 +41,8 @@ extension `Object Code`.Program.Body {
     private func successors(of instruction: `Object Code`.Instruction, isARM: Bool) -> [UInt64] {
         switch instruction.control {
         case .next, .call, .callValue: [instruction.next]
-        case .jump(let target): [inside(target)].compactMap(\.self)
-        case .branch(let target, _, _): [instruction.next] + [inside(target)].compactMap(\.self)
+        case .jump(let target): [inside(target)].compactMap({ $0 })
+        case .branch(let target, _, _): [instruction.next] + [inside(target)].compactMap({ $0 })
         case .jumpValue: landings(from: instruction.address, isARM: isARM)
         case .end, .trap: []
         }
@@ -176,12 +176,12 @@ extension `Object Code`.Program.Body {
             forget(slot, width: width)
             if width == 8, from.count == 1, let location = from.first { slots[slot] = held[location] }
 
-        case .select(let into, let from, _):
-            if held[into] != held[from] { held[into] = nil }
+        case .select(let into, let from, let other, _):
+            held[into] = held[other] == held[from] ? held[from] : nil
 
         case .choose(let into, let from, _):
             let steps = Set(from.map { held[$0] })
-            held[into] = steps.count == 1 ? steps.first.flatMap(\.self) : nil
+            held[into] = steps.count == 1 ? steps.first.flatMap({ $0 }) : nil
 
         case .compare(let location, let limit): compared = held[location].map { ($0, .constant(limit), nil) }
 

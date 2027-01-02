@@ -182,6 +182,7 @@ extension `Object Code`.Flow.Passed {
                     merged.spread(value, over: moved, width: 8, in: target.region)
                     continue
                 }
+                if target.region == .frame, target.offset < 0, moved.offset >= 0 { continue }
                 let place = moved.offset & ~7
                 var value = value
                 if moved.offset != place { value.isSecret = value.isSecret }

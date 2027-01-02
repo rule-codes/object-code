@@ -9,6 +9,7 @@ extension `Object Code`.Flow {
         let image: `Object Code`.Image
         let isARM: Bool
         var state: `Object Code`.State
+        var thrown: `Object Code`.State?
         var result = Summary()
         var compared: (location: `Object Code`.Location, limit: Int64)?
         var isZero: `Object Code`.Location?
@@ -35,46 +36,54 @@ extension `Object Code`.Flow.Pass {
             `Object Code`.Place(region: .frame, offset: 0, isExact: true)
         )
         if body.isAsync { enter(&entry) }
-        var states: [UInt64: `Object Code`.State] = [key.entry.address: entry]
+        let first = Point(address: key.entry.address, isThrown: false)
+        var states: [Point: `Object Code`.State] = [first: entry]
         let loops = flow.program.loops(key.entry, body)
-        var starts: [UInt64: `Object Code`.State] = [:]
+        var starts: [Point: `Object Code`.State] = [:]
         var local = 0
         defer { flow.drop(local, of: key.entry) }
-        var pending: Set<UInt64> = [key.entry.address]
+        var pending: Set<Point> = [first]
         if !body.isComplete { report(.unknown(.instruction), at: key.entry.address) }
-        while let start = pending.min(), let held = states[start], var rest = body.tails[start] {
+        while let start = pending.min(), let held = states[start], var rest = body.tails[start.address] {
             pending.remove(start)
             state = held
+            thrown = nil
             compared = nil
             isZero = nil
             ordered = nil
             var isLive = true
             while isLive, flow.steps < flow.limit, !flow.isFull, let instruction = rest.popFirst() {
                 flow.steps += 1
-                for mark in image.marks[instruction.address] ?? [] { apply(mark, at: instruction.address) }
-                for effect in instruction.effects { apply(effect, at: instruction.address) }
+                step(instruction)
                 refined = [:]
+                let exits = split(at: instruction)
                 let successors = follow(instruction, loops: loops)
                 isLive = successors == [instruction.next] && !body.leaders.contains(instruction.next)
                 guard !isLive else { continue }
+                rejoin()
                 for successor in successors where body.tails[successor] != nil {
-                    var next = successors.count == 2 ? refine(for: successor) : state
+                    var next = successors.count == 2 ? refine(for: successor, from: exits?[successor] ?? state) : state
+                    let point = Point(address: successor, isThrown: body.isThrowing && next.throwing(isARM: isARM) == true && next.holdsSecret)
                     if let loop = loops[successor] {
-                        if !loop.members.contains(instruction.address), starts[successor]?.join(next, limits: body.limits) == nil { starts[successor] = next }
-                        if let start = starts[successor] { next = loop.bounded(next, from: start) }
+                        if !loop.members.contains(instruction.address), starts[point]?.join(next, limits: body.limits) == nil { starts[point] = next }
+                        if let start = starts[point] { next = loop.bounded(next, from: start) }
                     }
-                    if states[successor]?.join(next, limits: body.limits) ?? true {
-                        if states[successor] == nil {
-                            states[successor] = next
+                    if states[point]?.join(next, limits: body.limits) ?? true {
+                        if states[point] == nil {
+                            states[point] = next
                             local &+= next.size
                             flow.hold(next.size, of: key.entry, named: body.function.name)
                         }
-                        pending.insert(successor)
+                        pending.insert(point)
                     }
                 }
             }
         }
         if flow.steps >= flow.limit { report(.unknown(.depth), at: key.entry.address) }
+        if let other = result.thrown, let exit = result.exit, !exit.holdsSecret, !other.holdsSecret {
+            result.exit = other.joined(after: exit)
+            result.thrown = nil
+        }
         return result
     }
 
@@ -82,10 +91,15 @@ extension `Object Code`.Flow.Pass {
         result.findings.insert(`Object Code`.Flow.Site(kind: kind, function: key.entry, name: body.function.name, address: address))
     }
 
-    private func refine(for successor: UInt64) -> `Object Code`.State {
+    private func refine(for successor: UInt64, from state: `Object Code`.State) -> `Object Code`.State {
+        if body.isThrowing, isZero == error, refined[successor]?.condition != .equal, state.throwing(isARM: isARM) == false {
+            var next = state
+            next[error] = .open
+            return next
+        }
         guard let (location, condition, limit, isLoop) = refined[successor], state[location].constant == nil else { return state }
         var next = state
-        if let least = condition.least(against: limit), (0...`Object Code`.Bound.largest).contains(least) {
+        if next[location].bound != nil, let least = condition.least(against: limit), (0...`Object Code`.Bound.largest).contains(least) {
             next[location].least = max(next[location].least ?? least, least)
         }
         guard let bound = condition.bound(against: limit, isLoop: isLoop), bound > 0, bound <= `Object Code`.Bound.largest else {
@@ -95,10 +109,56 @@ extension `Object Code`.Flow.Pass {
         return next
     }
 
+    private mutating func step(_ instruction: `Object Code`.Instruction) {
+        if let other = thrown {
+            let held = (state, compared, isZero, ordered)
+            state = other
+            apply(instruction)
+            thrown = state
+            (state, compared, isZero, ordered) = held
+        }
+        apply(instruction)
+    }
+
+    private mutating func apply(_ instruction: `Object Code`.Instruction) {
+        for mark in image.marks[instruction.address] ?? [] { apply(mark, at: instruction.address) }
+        for effect in instruction.effects { apply(effect, at: instruction.address) }
+    }
+
+    private mutating func split(at instruction: `Object Code`.Instruction) -> [UInt64: `Object Code`.State]? {
+        guard let other = thrown else { return nil }
+        switch instruction.control {
+        case .next, .end: return nil
+        default: break
+        }
+        let held = state
+        rejoin()
+        guard case .branch(let target, _, let condition?) = instruction.control, condition == .equal || condition == .different,
+            isZero == error, let inside = body.inside(target), inside != instruction.next
+        else { return nil }
+        return condition == .equal ? [inside: held, instruction.next: other] : [inside: other, instruction.next: held]
+    }
+
+    private var error: `Object Code`.Location { `Object Code`.Call.Convention.error(isARM: isARM) }
+
+    private mutating func rejoin() {
+        if let other = thrown { _ = state.join(other) }
+        thrown = nil
+    }
+
     mutating func leave() {
+        leave(from: state)
+        if let other = thrown { leave(from: other) }
+        thrown = nil
+    }
+
+    private mutating func leave(from given: `Object Code`.State) {
+        var state = given
         if body.isAsync { state.memory[.entry(context)] = nil }
+        let isThrown = body.isAsync ? false : state.throwing(isARM: isARM)
         let exit = state.trimmed(to: body.results(isARM: isARM))
-        if result.exit == nil { result.exit = exit } else { _ = result.exit?.join(exit) }
+        if isThrown != true { result.exit = exit.joined(after: result.exit) }
+        if isThrown != false { result.thrown = exit.joined(after: result.thrown) }
     }
 
     private mutating func follow(
@@ -133,6 +193,7 @@ extension `Object Code`.Flow.Pass {
             if resumption(isOutside: isOutside(target)) != nil { lose(at: instruction.address) }
             if call(target, at: instruction.address, isTail: true) { leave() }
             state = held
+            thrown = nil
             return [instruction.next]
 
         case .call(let target): return call(target, at: instruction.address, isTail: false) ? [instruction.next] : []
@@ -229,19 +290,20 @@ extension `Object Code`.Flow.Pass {
     private mutating func select(
         _ into: `Object Code`.Location,
         _ from: `Object Code`.Location,
+        or other: `Object Code`.Location,
         when condition: `Object Code`.Condition?
     ) {
         let isSecret = state[.flags].isSecret
-        let (held, given) = (state[into], refined(from, when: condition))
+        let (held, given) = (refined(other, when: condition?.opposite), refined(from, when: condition))
         let isSmaller: Bool =
             switch condition {
-            case .below, .atMost: ordered.map { $0.left == from && $0.right == into } ?? false
-            case .above, .atLeast: ordered.map { $0.left == into && $0.right == from } ?? false
+            case .below, .atMost: ordered.map { $0.left == from && $0.right == other } ?? false
+            case .above, .atLeast: ordered.map { $0.left == other && $0.right == from } ?? false
             default: false
             }
         let bounded = [held, given].filter { $0.places.isEmpty && $0.bound != nil }
         guard isSmaller, !bounded.isEmpty else {
-            state[into] = held.joined(given).secret(isSecret)
+            state[into] = (other == into ? held.joined(given) : given.joined(held)).secret(isSecret)
             return
         }
         var value = `Object Code`.Value(isSecret: held.isSecret || given.isSecret || isSecret)
@@ -297,6 +359,16 @@ extension `Object Code`.Flow.Pass {
         return value
     }
 
+    private func raised(_ from: `Object Code`.Location, settingBits bits: Int64) -> `Object Code`.Value {
+        let value = state[from]
+        let alignment = `Object Code`.Call.Convention.alignment
+        guard (1..<alignment).contains(bits), value.places.count == 1, let place = value.places.first, place.isExact, place.region == .frame else {
+            return masked([from])
+        }
+        let low = (place.offset &+ (isARM ? 0 : 8)) & (alignment &- 1)
+        return `Object Code`.State.offset(value, by: (low | bits) &- low)
+    }
+
     private mutating func apply(_ effect: `Object Code`.Effect, at address: UInt64) {
         if let location = compared?.location, effect.writes.contains(location) || effect.writes.contains(.flags) { compared = nil }
         if let location = isZero, effect.writes.contains(location) || effect.writes.contains(.flags) { isZero = nil }
@@ -309,6 +381,7 @@ extension `Object Code`.Flow.Pass {
         case .offset(let into, let from, let distance): state[into] = `Object Code`.State.offset(state[from], by: distance)
 
         case .mask(let into, let from): state[into] = masked(from)
+        case .set(let into, let from, let bits): state[into] = raised(from, settingBits: bits)
 
         case .common(let into, let from, let mask):
             var value = masked(from)
@@ -345,7 +418,7 @@ extension `Object Code`.Flow.Pass {
 
         case .invert(let into, let from): state[into] = inverted(state[from])
 
-        case .select(let into, let from, let condition): select(into, from, when: condition)
+        case .select(let into, let from, let other, let condition): select(into, from, or: other, when: condition)
 
         case .mix(let into, let from):
             state[into] = `Object Code`.Value(isSecret: isSecret(from))
@@ -378,6 +451,8 @@ extension `Object Code`.Flow.Pass {
             state[into] = inserted
 
         case .scale(let into, let from, let factor): state[into] = `Object Code`.State.scaled(state[from], by: factor)
+
+        case .shrink(let into, let from, let distance): state[into] = `Object Code`.State.shrunk(state[from], by: distance)
 
         case .extent(let into, let from, let size): state[into] = `Object Code`.State.extent(state[from], of: size)
 
@@ -475,7 +550,7 @@ extension `Object Code`.Flow.Pass {
             return unfollowed(.unknown(.indirect), at: address)
         }
         let held = state
-        var returned: `Object Code`.State?
+        var (returned, failed): (`Object Code`.State?, `Object Code`.State?)
         for candidate in candidates {
             state = held
             let isReturning =
@@ -485,10 +560,12 @@ extension `Object Code`.Flow.Pass {
                 case .followed(let entry, let body): call((entry, body), at: address, isTail: isTail)
                 }
             guard isReturning else { continue }
-            if returned == nil { returned = state } else { _ = returned?.join(state) }
+            returned = state.joined(after: returned)
+            if let thrown { failed = thrown.joined(after: failed) }
+            thrown = nil
         }
         guard let returned else { return false }
-        state = returned
+        (state, thrown) = (returned, failed)
         return true
     }
 
@@ -592,6 +669,7 @@ extension `Object Code`.Flow.Pass {
         state[`Object Code`.Call.Convention.leading(isARM: isARM).first] = result
         state[`Object Code`.Call.Convention.receiver(isARM: isARM)] = captured
         _ = call(callee, at: address, isTail: false)
+        rejoin()
         clobber()
     }
 
@@ -638,7 +716,6 @@ extension `Object Code`.Flow.Pass {
         case .harmless, .metadata: return external(body.function.name, at: address)
         default: break
         }
-        let error = `Object Code`.Call.Convention.error(isARM: isARM)
         let inputs = flow.program.inputs(entry, body)
         let arguments = body.passed(isARM: isARM).filter(inputs.contains)
         let stack = state[`Object Code`.Call.Convention.stack(isARM: isARM)].places.first
@@ -659,7 +736,23 @@ extension `Object Code`.Flow.Pass {
             result.given.formUnion(passed.returned(`Object Code`.Value(place), from: address).places.filter { $0.region.isFromCaller })
         }
         result.lowest = min(result.lowest, summary.lowest)
-        guard let exit = summary.exit else { return false }
+        let held = state
+        let exits = [summary.exit, summary.thrown].compactMap({ $0 })
+        for (index, exit) in exits.enumerated() {
+            if index > 0 { thrown = state }
+            state = held
+            finish(exit, of: body, passing: passed, at: address)
+        }
+        if let first = thrown { (state, thrown) = (first, state) }
+        return !exits.isEmpty
+    }
+
+    private mutating func finish(
+        _ exit: `Object Code`.State,
+        of body: `Object Code`.Program.Body,
+        passing passed: `Object Code`.Flow.Passed,
+        at address: UInt64
+    ) {
         for (region, content) in exit.memory {
             passed.merge(content, of: region, into: &state, from: address)
         }
@@ -668,8 +761,11 @@ extension `Object Code`.Flow.Pass {
         for location in body.results(isARM: isARM) {
             state[location] = passed.returned(exit[location], from: address)
         }
-        if exit[error].places.contains(where: { $0.region == .entry(error) }) { state[error] = state[error].joined(kept) }
-        return true
+        if exit.throwing(isARM: isARM) == false {
+            state[error] = kept
+        } else if exit[error].places.contains(where: { $0.region == .entry(error) }) {
+            state[error] = state[error].joined(kept)
+        }
     }
 }
 
@@ -729,6 +825,7 @@ extension `Object Code`.Flow.Pass {
         defer { isLeaving = false }
         guard call(&self) else { return [] }
         if isLost { lose(at: address) }
+        if resumption != nil { rejoin() }
         guard let resumption else {
             leave()
             return []

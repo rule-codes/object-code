@@ -291,6 +291,7 @@ extension `Object Code`.Decoder.AMD64 {
         case (5, nil) where width >= 4: value = .offset(.other, left, 0 &- immediate)
         case (0, .some(let right)) where width == 8: value = .sum(.other, left, right)
         case (5, .some(let right)) where width == 8: value = .difference(.other, left, right)
+        case (1, nil) where width == 8: value = .set(.other, left, bits: immediate)
         case (1, _) where width == 8: value = .mask(.other, inputs)
         case (4, _) where width == 8: value = .common(.other, inputs, mask: right == nil ? immediate : -1)
         case (6, nil) where width >= 4 && immediate > 0 && immediate & (immediate &+ 1) == 0: value = .flip(.other, left, immediate)
@@ -412,7 +413,9 @@ extension `Object Code`.Decoder.AMD64 {
             var inputs = opcode >= 0xD2 ? [value, .general(1)] : [value]
             if selector == 2 || selector == 3 { inputs.append(.flags) }
             let isScale = selector == 4 && opcode < 0xD2 && !isByte
-            effects.append(isScale ? .scale(.other, value, 1 << (opcode == 0xD1 ? 1 : immediate & 63)) : .mix(.other, inputs))
+            let isShrink = (selector == 5 || selector == 7) && opcode < 0xD2 && !isByte && size >= 4
+            let distance = opcode == 0xD1 ? 1 : immediate & (size == 8 ? 63 : 31)
+            effects.append(isScale ? .scale(.other, value, 1 << distance) : isShrink ? .shrink(.other, value, by: distance) : .mix(.other, inputs))
             effects.append(.mix(.flags, inputs))
             write(.other, isByte: isByte)
 
@@ -687,7 +690,7 @@ extension `Object Code`.Decoder.AMD64 {
 
         case 0x40...0x4F:
             let value = read()
-            effects.append(size == 8 ? .select(register(), value, when: `Object Code`.Condition(amd64: opcode)) : .mix(register(), [register(), value, .flags]))
+            effects.append(size == 8 ? .select(register(), value, or: register(), when: `Object Code`.Condition(amd64: opcode)) : .mix(register(), [register(), value, .flags]))
 
         case 0x80...0x8F: control = .branch(destination(), on: [.flags], when: `Object Code`.Condition(amd64: opcode))
 

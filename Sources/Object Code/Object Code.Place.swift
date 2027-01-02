@@ -40,8 +40,8 @@ extension `Object Code`.Place {
     }
 
     func raised(by least: Int64, within bound: Int64?) -> Self {
-        guard let bound, least > 0, least < bound else { return moved(within: bound) }
-        return moved(by: least).moved(within: bound &- least)
+        guard least > 0, least < bound ?? .max else { return moved(within: bound) }
+        return moved(by: least).moved(within: bound.map { $0 &- least })
     }
 
     func named(_ symbol: `Object Code`.Symbol, within bound: Int64?) -> Self {

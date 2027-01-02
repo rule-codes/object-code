@@ -3,6 +3,7 @@ extension `Object Code` {
         var cells: [Int64: Value] = [:]
         var rest: Value?
         private(set) var from: Int64 = 0
+        private(set) var isOverEntry = false
     }
 }
 
@@ -12,6 +13,7 @@ extension `Object Code`.Content {
     mutating func spread(_ value: `Object Code`.Value, from offset: Int64) {
         let start = min(max(offset, `Object Code`.Place.lowest), `Object Code`.Place.end)
         from = rest == nil ? start : min(from, start)
+        if start >= 0 || start == `Object Code`.Place.lowest { isOverEntry = true }
         var value = value
         value.isSecret = value.isSecret
         rest = rest?.joined(value) ?? value
@@ -33,9 +35,22 @@ extension `Object Code`.Content {
         spread(joined, from: offset)
     }
 
+    func covers(_ offset: Int64, in region: `Object Code`.Region) -> `Object Code`.Value? {
+        region == .frame && offset >= 0 && !isOverEntry ? nil : covers(offset)
+    }
+
     func holds(_ offset: Int64) -> Bool { cells[offset] != nil || covers(offset) != nil }
 
     func covers(_ offset: Int64) -> `Object Code`.Value? { offset >= from ? rest : nil }
+
+    static let most = 64
+
+    func grown(past held: Self) -> Self {
+        guard cells.count > max(held.cells.count, Self.most) else { return held.rest == nil ? self : covered }
+        var content = self
+        for (offset, value) in cells.sorted(by: { $0.key < $1.key }) where held.cells[offset] == nil { content.spread(value, from: offset) }
+        return content.covered
+    }
 
     var covered: Self {
         guard let rest else { return self }
@@ -54,6 +69,7 @@ extension `Object Code`.Content {
             if let absent = Self.absent(region, offset) { content.cells[offset] = value.joined(absent) }
         }
         if let rest = other.rest { content.spread(rest, from: other.from) }
+        content.isOverEntry = isOverEntry || other.isOverEntry
         return content
     }
 

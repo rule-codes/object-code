@@ -77,7 +77,7 @@ extension `Object Code`.Flow {
             .flatMap { address, marks in
                 marks.filter { !$0.isRelease }.map { _ in image.unit.lines.line(at: address, from: function.start) }
             }
-        let escapes = summary.exit.map { exit in
+        let escapes = [summary.exit, summary.thrown].compactMap({ $0 }).contains { exit in
             body.results(isARM: isARM).contains { exit[$0].isSecret || exit.reach(exit[$0]).isSecret }
                 || exit.memory.values.contains(where: { $0.isSecret })
         }
@@ -88,7 +88,7 @@ extension `Object Code`.Flow {
             findings: summary.findings.map(finding).sorted {
                 ($0.function, $0.address, "\($0.kind)") < ($1.function, $1.address, "\($1.kind)")
             },
-            escapes: escapes ?? false
+            escapes: escapes
         )
         return (verdict, !summary.given.isEmpty && !verdict.isClean)
     }
@@ -117,15 +117,18 @@ extension `Object Code`.Flow {
             var next = pass.run()
             let isRecursive = next.lowest <= depth
             next.lowest = next.lowest >= depth ? .max : next.lowest
-            if isRecursive { next.exit = next.exit?.settled(after: summary.exit) }
-            let isStable = next.exit == summary.exit && next.findings == summary.findings
+            if isRecursive {
+                next.exit = next.exit?.settled(after: summary.exit) ?? summary.exit
+                next.thrown = next.thrown?.settled(after: summary.thrown) ?? summary.thrown
+            }
+            let isStable = next.exit == summary.exit && next.thrown == summary.thrown && next.findings == summary.findings
             summary = next
             if !isRecursive || isStable || isFull { break }
         }
         active[key] = nil
         if summary.lowest == .max {
             summaries[key] = summary
-            hold(key.state.size &+ (summary.exit?.size ?? 0), of: key.entry, named: body.function.name)
+            hold(key.state.size &+ (summary.exit?.size ?? 0) &+ (summary.thrown?.size ?? 0), of: key.entry, named: body.function.name)
         }
         return summary
     }
