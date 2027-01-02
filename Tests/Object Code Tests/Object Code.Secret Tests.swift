@@ -310,3 +310,11 @@ extension `Object Code.Secret Tests`.Test.Unit {
         #expect(leak.findings.map(\.kind) == [.branch])
     }
 }
+
+extension `Object Code.Secret Tests`.Test.Unit {
+    @Test(arguments: [`Object Code.Secret Fixture`.chosenELFAMD64, `Object Code.Secret Fixture`.chosenELFAArch64])
+    func `a call through a register that holds one of a few functions is followed into each`(object: [UInt8]) throws {
+        #expect(try `Object Code.Secret Tests`.verdict("chosen_repaired", in: object).isClean)
+        #expect(try `Object Code.Secret Tests`.verdict("chosen_leak", in: object).findings.map(\.kind) == [.branch])
+    }
+}
