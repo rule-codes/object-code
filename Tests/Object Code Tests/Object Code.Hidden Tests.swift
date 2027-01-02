@@ -33,6 +33,30 @@ extension `Object Code.Hidden Tests`.Test.Unit {
     }
 
     @Test(arguments: [
+        ("usleep", `Object Code`.Hidden.Act.sleep),
+        ("_$sScTss5NeverORszABRs_rlE5sleep3for9tolerance5clocky8DurationQyd__YaKs5ClockRd__lFZ", .sleep),
+        ("_$ss15ContinuousClockVABycfC", .clock),
+        ("_$s10Foundation4DateVACycfC", .date),
+        ("random", .random),
+        ("_$sSi6random2inSiSnySiG_tFZ", .random),
+        ("_$ss27SystemRandomNumberGeneratorV4nexts6UInt64VyF", .random),
+        ("_$s10Foundation7ProcessC3runyyKF", .spawn),
+        ("_connect", .connection),
+        ("_listen", .listening),
+        ("_waitpid", .signal),
+    ])
+    func `a symbol that reaches outside says what the call does`(symbol: String, expected: `Object Code`.Hidden.Act) {
+        #expect(`Object Code`.Hidden.act(symbol) == expected)
+    }
+
+    @Test(arguments: [
+        "_$sSa8shuffled5usingSayxGxz_tSGRzlF", "_$sScTss5NeverORszABRs_rlE5sleepyys6UInt64VYaFZTu", "_memcpy",
+    ])
+    func `a seeded draw, a function pointer and a plain function do nothing outside`(symbol: String) {
+        #expect(`Object Code`.Hidden.act(symbol) == nil)
+    }
+
+    @Test(arguments: [
         ("_$s6Module7counterSivp", true),
         ("_$s6Module5StoreV6sharedACvpZ", true),
         ("_$s6Module7counterSivau", false),
