@@ -179,6 +179,21 @@ extension `Object Code`.State {
         }
     }
 
+    mutating func renew(_ region: `Object Code`.Region) {
+        guard memory[region] != nil else { return }
+        rename { value in
+            guard value.places.contains(where: { $0.region == region }) else { return }
+            let places = value.places
+            value.places = []
+            for var place in places {
+                if place.region == region { place.region = region.earlier }
+                value.insert(place)
+            }
+        }
+        guard let content = memory.removeValue(forKey: region) else { return }
+        memory[region.earlier] = memory[region.earlier]?.joined(content, in: region.earlier) ?? content
+    }
+
     private static func bases(_ left: `Object Code`.Value, _ right: `Object Code`.Value) -> [`Object Code`.Place] {
         let places = left.places + right.places
         let known = places.filter { !$0.region.isLoaded }
@@ -341,7 +356,7 @@ extension `Object Code`.State {
         for region in memory.keys {
             switch region.kind {
             case .entry, .loaded, .section, .code, .symbol: pending.append(region)
-            case .frame, .allocation: break
+            case .frame, .allocation, .earlier: break
             }
         }
         var seen: Set<`Object Code`.Region> = [.frame]
@@ -356,24 +371,29 @@ extension `Object Code`.State {
 
 extension `Object Code`.State {
     func settled(after previous: Self?) -> Self {
-        func unbounded(_ value: `Object Code`.Value) -> `Object Code`.Value {
-            var value = value
-            value.constant = nil
-            value.limit = nil
-            value.least = nil
-            value.symbol = nil
-            value.room = nil
-            value.floor = nil
-            return value
-        }
         var state = previous ?? self
         _ = state.join(self)
-        for location in `Object Code`.Location.all { state[location] = unbounded(state[location]) }
+        for location in `Object Code`.Location.all { state[location] = state[location].unbounded }
         for (region, content) in state.memory {
             var content = content
-            content.cells = content.cells.mapValues(unbounded)
-            content.rest = content.rest.map(unbounded)
+            content.cells = content.cells.mapValues { $0.unbounded }
+            content.rest = content.rest.map { $0.unbounded }
             state.memory[region] = content
+        }
+        return state
+    }
+
+    var widened: Self {
+        var state = Self()
+        for location in `Object Code`.Location.all { state[location] = self[location].widened }
+        for (region, content) in memory {
+            let isKept = region == .frame || region.isGlobal
+            var wide = state.memory[region.widened] ?? `Object Code`.Content()
+            for (offset, value) in content.cells {
+                if isKept { wide.cells[offset] = value.widened } else { wide.spread(value.widened, from: `Object Code`.Place.lowest) }
+            }
+            if let rest = content.rest { wide.spread(rest.widened, from: isKept ? content.from : `Object Code`.Place.lowest) }
+            state.memory[region.widened] = wide
         }
         return state
     }

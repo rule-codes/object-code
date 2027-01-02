@@ -60,6 +60,11 @@ extension `Object Code`.Place {
 
     var movedBack: Self { Self(region: region, offset: first, isExact: false) }
 
+    var widened: Self {
+        guard !region.isGlobal, region != .frame else { return self }
+        return Self(region: region.widened, offset: Self.lowest, isExact: false)
+    }
+
     func joined(_ other: Self) -> Self {
         guard self != other else { return self }
         var place = self

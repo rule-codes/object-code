@@ -19,16 +19,19 @@ extension `Object Code`.Secret {
         }
         let program = `Object Code`.Program(images)
         var verdicts: [`Object Code`.Program.Entry: Verdict] = [:]
+        var open: Set<`Object Code`.Program.Entry> = []
         var pending = program.roots
         while !pending.isEmpty {
-            var escaping: Set<`Object Code`.Program.Entry> = []
+            var followed: Set<`Object Code`.Program.Entry> = []
             for (entry, body) in pending {
-                let verdict = `Object Code`.Flow(program, limit: steps, bound: bound).verdict(of: entry, body)
+                let (verdict, isOpen) = `Object Code`.Flow(program, limit: steps, bound: bound).verdict(of: entry, body)
                 verdicts[entry] = verdict
-                if verdict.escapes { escaping.insert(entry) }
+                if isOpen { open.insert(entry) }
+                if isOpen || verdict.escapes { followed.insert(entry) }
             }
-            pending = program.callers(of: escaping).filter { verdicts[$0.entry] == nil }
+            pending = program.callers(of: followed).filter { verdicts[$0.entry] == nil }
         }
-        return verdicts.sorted { ($0.key.image, $0.key.address) < ($1.key.image, $1.key.address) }.map(\.value)
+        for entry in program.judged(by: Set(verdicts.keys), of: open) { verdicts[entry] = verdicts[entry]?.judgedElsewhere }
+        return verdicts.sorted { ($0.key.image, $0.key.address) < ($1.key.image, $1.key.address) }.map({ $0.value })
     }
 }

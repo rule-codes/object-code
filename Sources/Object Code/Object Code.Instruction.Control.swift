@@ -10,3 +10,12 @@ extension `Object Code`.Instruction {
         case trap
     }
 }
+
+extension `Object Code`.Instruction.Control {
+    var target: UInt64? {
+        switch self {
+        case .jump(.address(let target)), .branch(.address(let target), _, _), .call(.address(let target)): target
+        case .next, .jump, .branch, .call, .callValue, .jumpValue, .end, .trap: nil
+        }
+    }
+}

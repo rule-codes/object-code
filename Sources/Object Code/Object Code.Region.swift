@@ -18,6 +18,7 @@ extension `Object Code`.Region: Hashable {
 
 extension `Object Code`.Region {
     static let frame = Self(.frame)
+    static let metadata = Self(.symbol("type metadata"))
     static let emptyArray = Self(.symbol("_swiftEmptyArrayStorage"))
 
     static func entry(_ location: `Object Code`.Location) -> Self { Self(.entry(location)) }
@@ -26,13 +27,32 @@ extension `Object Code`.Region {
     static func code(_ image: Int, at start: UInt64?) -> Self { Self(.code(image, at: start)) }
     static func symbol(_ name: String) -> Self { Self(.symbol(name)) }
 
-    var isAllocation: Bool { if case .allocation = kind { true } else { false } }
+    var isAllocation: Bool {
+        switch kind {
+        case .allocation, .earlier: true
+        default: false
+        }
+    }
+
+    var earlier: Self { if case .allocation(let site, _) = kind { Self(.earlier(site)) } else { self } }
+
+    var isDestroyer: Bool {
+        guard case .loaded(let witnesses, 8) = kind, case .loaded(let type, -8) = witnesses.kind, case .symbol(let name) = type.kind else {
+            return false
+        }
+        return type == .metadata || (name.hasPrefix("$s") || name.hasPrefix("_$s")) && name.hasSuffix("N")
+    }
 
     var isOwn: Bool { self == .frame || self == .emptyArray || isAllocation }
 
     var isWritable: Bool { if case .code = kind { false } else { self != .emptyArray } }
 
     var isContext: Bool { self == Self.entry(.general(14)) || self == Self.entry(.general(22)) }
+
+    var widened: Self {
+        guard case .loaded(let parent, _) = kind else { return self }
+        return Self(.loaded(parent.widened, `Object Code`.Place.lowest))
+    }
 
     var isStack: Bool { self == .frame || isContext }
 
@@ -44,6 +64,14 @@ extension `Object Code`.Region {
     }
 
     var isLoaded: Bool { if case .loaded = kind { true } else { false } }
+
+    var isFromCaller: Bool {
+        switch kind {
+        case .entry: true
+        case .loaded(let parent, _): parent == .frame || parent.isFromCaller
+        default: false
+        }
+    }
 
     var isGlobal: Bool {
         switch kind {

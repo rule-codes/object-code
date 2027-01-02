@@ -112,7 +112,7 @@ extension `Object Code`.Flow.Passed {
         case .frame: return []
         case .entry(let location): return caller[location].places.map(moved)
 
-        case .allocation(let site, _):
+        case .allocation(let site, _), .earlier(let site):
             var copy = place
             copy.region = .allocation(site, from: address)
             return [copy]

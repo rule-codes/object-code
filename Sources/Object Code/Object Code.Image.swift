@@ -32,6 +32,38 @@ extension `Object Code`.Image {
         return section
     }
 
+    func function(from address: UInt64) -> `Object Code`.Program.Body.Function? {
+        if let function = unit.function(covering: address) { return function.start == address ? function : nil }
+        guard let section = section(at: address), section.isCode else { return nil }
+        let next = unit.functions.index(partitioning: { $0.start > address })
+        let end = unit.functions.element(at: next).map { min($0.start, section.end) } ?? section.end
+        let previous = unit.functions.element(at: next &- 1).flatMap { $0.start >= section.start ? $0.name : nil }
+        return (name: previous.map { "code after \($0)" } ?? "code without a name", isExternal: false, start: address, end: end)
+    }
+
+    func start(before address: UInt64) -> UInt64 {
+        let starts = unit.sites.lazy.compactMap { site in
+            if case .address(let start) = site.target, start <= address, self.unit.function(covering: start) == nil { start } else { nil }
+        }
+        return starts.max().flatMap { start in function(from: start).flatMap { address < $0.end ? start : nil } } ?? address
+    }
+
+    func transfers(to targets: Set<UInt64>) -> [(address: UInt64, target: UInt64)]? {
+        var found: [(address: UInt64, target: UInt64)] = []
+        for section in sections where section.isCode {
+            let inside = unit.functions.filter { section.start <= $0.start && $0.start < section.end }
+            let starts = Set([section.start] + inside.map({ $0.start }) + inside.map({ $0.end }).filter { $0 < section.end }).sorted()
+            for (start, end) in zip(starts, starts.dropFirst() + [section.end]) {
+                let body = `Object Code`.Program.Body((name: "", isExternal: false, start: start, end: end), in: self)
+                guard body.isComplete else { return nil }
+                found += body.instructions.compactMap { instruction in
+                    instruction.control.target.flatMap { targets.contains($0) ? (instruction.address, $0) : nil }
+                }
+            }
+        }
+        return found
+    }
+
     private static func marks(_ bytes: [UInt8], at address: (Int) -> UInt64?) -> [UInt64: [`Object Code`.Secret.Mark]] {
         var marks: [UInt64: [`Object Code`.Secret.Mark]] = [:]
         for (field, record) in `Object Code`.Secret.Mark.read(bytes) {
@@ -72,7 +104,7 @@ extension `Object Code`.Image {
             sections.append(
                 Section(start: base, end: base &+ section.size, bytes: Array(file.contents(of: section)), isCode: section.isExecutable)
             )
-            for relocation in section.relocations {
+            for relocation in section.relocations where section.name != ".eh_frame" {
                 guard let target = target(relocation) else { continue }
                 relocations[base &+ relocation.offset] = Relocation(
                     target: target,
@@ -123,6 +155,7 @@ extension `Object Code`.Image {
             }
             let isCode = section.name == "__text" && section.segment == "__TEXT"
             sections.append(Section(start: section.address, end: section.address &+ section.size, bytes: bytes, isCode: isCode))
+            guard section.name != "__eh_frame", section.name != "__compact_unwind" else { continue }
             var addend: Int64 = 0
             for relocation in section.relocations {
                 if relocation.type == Self.addend {
@@ -155,7 +188,7 @@ extension `Object Code`.Image {
     var called: `Object Code`.Unit {
         var readings: [Int: `Object Code`.Program.Body.Reading] = [:]
         let callers = callers()
-        let sought = Dictionary(grouping: callers.values.joined(), by: \.function).mapValues { Set($0.map(\.address)) }
+        let sought = Dictionary(grouping: callers.values.joined(), by: { $0.function }).mapValues { Set($0.map({ $0.address })) }
         func reading(of function: Int) -> `Object Code`.Program.Body.Reading {
             if let held = readings[function] { return held }
             let body = `Object Code`.Program.Body(unit.functions[function], in: self)

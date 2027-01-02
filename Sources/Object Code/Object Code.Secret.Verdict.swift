@@ -13,11 +13,15 @@ extension `Object Code`.Secret {
 
 extension `Object Code`.Secret.Verdict {
     public var leaks: [`Object Code`.Secret.Finding] {
-        findings.filter(\.kind.isLeak)
+        findings.filter({ $0.kind.isLeak })
     }
 
     public var unknowns: [`Object Code`.Secret.Finding] {
-        findings.filter(\.kind.isUnknown)
+        findings.filter({ $0.kind.isUnknown })
+    }
+
+    var judgedElsewhere: Self {
+        Self(function: function, object: object, marks: marks, findings: findings.filter { $0.kind == .release }, escapes: escapes)
     }
 
     public var isClean: Bool { !findings.contains { $0.kind.isLeak || $0.kind.isUnknown } }

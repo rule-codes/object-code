@@ -302,6 +302,49 @@ extension `Object Code.Secret Tests`.Test.Unit {
         }
     }
 
+    @Test(
+        arguments: [`Object Code.Secret Fixture`.renewedELFAMD64, `Object Code.Secret Fixture`.renewedELFAArch64],
+        [
+            (form: "nameless", kind: `Object Code`.Secret.Finding.Kind.branch), ("masked", .branch), ("zero", .branch),
+            ("again", .unknown(.call("given"))), ("destroyed", .unknown(.indirect)), ("cast", .branch), ("array", .branch),
+        ]
+    )
+    func `a step that only looked as if it reached a secret is none, and the one beside it that does is found`(
+        object: [UInt8],
+        work: (form: String, kind: `Object Code`.Secret.Finding.Kind)
+    ) throws {
+        let repaired = try `Object Code.Secret Tests`.verdict(work.form + "_repaired", in: object)
+        #expect(repaired.findings.isEmpty, "\(work.form): \(repaired.findings)")
+        let leak = try `Object Code.Secret Tests`.verdict(work.form + "_leak", in: object)
+        #expect(leak.findings.contains { $0.kind == work.kind }, "\(work.form): \(leak.findings)")
+    }
+
+    @Test(arguments: [`Object Code.Secret Fixture`.handedELFAMD64, `Object Code.Secret Fixture`.handedELFAArch64])
+    func `a function that calls what its caller gives is judged in its callers, and in itself where it has others or none`(
+        object: [UInt8]
+    ) throws {
+        for function in ["handed", "further", "handed_repaired", "stored_caller", "jumped_caller"] {
+            let verdict = try `Object Code.Secret Tests`.verdict(function, in: object)
+            #expect(verdict.findings.isEmpty, "\(function): \(verdict.findings)")
+        }
+        let leak = try `Object Code.Secret Tests`.verdict("handed_leak", in: object)
+        #expect(leak.findings.map(\.kind) == [.branch])
+        #expect(leak.findings.first?.function == "odd")
+        for function in ["alone", "stored", "around", "jumped"] {
+            let verdict = try `Object Code.Secret Tests`.verdict(function, in: object)
+            #expect(verdict.findings.map(\.kind) == [.unknown(.indirect)], "\(function): \(verdict.findings)")
+        }
+    }
+
+    @Test(arguments: [`Object Code.Secret Fixture`.handedELFAMD64, `Object Code.Secret Fixture`.handedELFAArch64])
+    func `a mark in a function that has no symbol is followed, and so are its callers`(object: [UInt8]) throws {
+        for function in ["code after around_hidden", "around_hidden"] {
+            let verdict = try `Object Code.Secret Tests`.verdict(function, in: object)
+            #expect(verdict.findings.map(\.kind) == [.branch], "\(function): \(verdict.findings)")
+            #expect(verdict.findings.first?.line?.line == 28)
+        }
+    }
+
     @Test(arguments: [`Object Code.Secret Fixture`.spawnedELFAMD64, `Object Code.Secret Fixture`.spawnedELFAArch64])
     func `a new task is followed, and a secret it is not given is no finding`(object: [UInt8]) throws {
         let repaired = try `Object Code.Secret Tests`.verdict("$s1F15beside_repairedys6UInt64VAD_ADtYaF", in: object)

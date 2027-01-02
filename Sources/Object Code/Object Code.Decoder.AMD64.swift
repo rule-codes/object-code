@@ -291,7 +291,8 @@ extension `Object Code`.Decoder.AMD64 {
         case (5, nil) where width >= 4: value = .offset(.other, left, 0 &- immediate)
         case (0, .some(let right)) where width == 8: value = .sum(.other, left, right)
         case (5, .some(let right)) where width == 8: value = .difference(.other, left, right)
-        case (1, _) where width == 8, (4, _) where width == 8: value = .mask(.other, inputs)
+        case (1, _) where width == 8: value = .mask(.other, inputs)
+        case (4, _) where width == 8: value = .common(.other, inputs, mask: right == nil ? immediate : -1)
         case (6, nil) where width >= 4 && immediate > 0 && immediate & (immediate &+ 1) == 0: value = .flip(.other, left, immediate)
         default: value = .mix(.other, isCarrying ? inputs + [.flags] : inputs)
         }
@@ -353,6 +354,7 @@ extension `Object Code`.Decoder.AMD64 {
         case 0x84, 0x85:
             let left = read(isByte: isByte)
             effects.append(.mix(.flags, [left, source(isByte: isByte)]))
+            if !isByte, size == 8, place == nil, left == register() { effects.append(.test(left)) }
 
         case 0x86, 0x87:
             let left = read(isByte: isByte)

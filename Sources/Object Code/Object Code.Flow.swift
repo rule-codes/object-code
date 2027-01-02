@@ -24,6 +24,7 @@ extension `Object Code` {
 extension `Object Code`.Flow {
     static let depth = 48
     static let width = 24
+    static let nested = 4
 }
 
 extension `Object Code`.Flow {
@@ -42,11 +43,11 @@ extension `Object Code`.Flow {
         var state = given.unnamed()
         let holdsSecret = state.holdsSecret
         let widening = Widening(entry: entry, holdsSecret: holdsSecret)
-        let outer = active.lazy.filter { $0.key.entry == entry && $0.key.state.holdsSecret == holdsSecret }.max { $0.value.depth < $1.value.depth }
-        if let outer {
-            var joined = outer.key.state
+        let outer = active.filter { $0.key.entry == entry && $0.key.state.holdsSecret == holdsSecret }
+        if let last = outer.max(by: { $0.value.depth < $1.value.depth }) {
+            var joined = last.key.state
             _ = joined.join(state)
-            state = joined
+            state = outer.count >= Self.nested ? joined.widened : joined
         }
         if let held = widened[widening] {
             var joined = held
@@ -59,7 +60,7 @@ extension `Object Code`.Flow {
         return Key(entry: entry, state: state)
     }
 
-    func verdict(of root: `Object Code`.Program.Entry, _ body: `Object Code`.Program.Body) -> `Object Code`.Secret.Verdict {
+    func verdict(of root: `Object Code`.Program.Entry, _ body: `Object Code`.Program.Body) -> (verdict: `Object Code`.Secret.Verdict, isOpen: Bool) {
         let image = program.image(of: root)
         let function = body.function
         let isARM = image.isARM
@@ -80,7 +81,7 @@ extension `Object Code`.Flow {
             body.results(isARM: isARM).contains { exit[$0].isSecret || exit.reach(exit[$0]).isSecret }
                 || exit.memory.values.contains(where: { $0.isSecret })
         }
-        return `Object Code`.Secret.Verdict(
+        let verdict = `Object Code`.Secret.Verdict(
             function: function.name,
             object: image.unit.object,
             marks: marks,
@@ -89,6 +90,7 @@ extension `Object Code`.Flow {
             },
             escapes: escapes ?? false
         )
+        return (verdict, !summary.given.isEmpty && !verdict.isClean)
     }
 
     private func finding(_ site: Site) -> `Object Code`.Secret.Finding {

@@ -2,6 +2,7 @@ extension `Object Code`.Secret {
     internal enum Callee: Hashable {
         case stops
         case harmless
+        case metadata
         case first
         case second
         case allocation
@@ -19,13 +20,14 @@ extension `Object Code`.Secret.Callee {
         let isMetadata = name.hasPrefix("$s") && name.hasSuffix("Ma")
         self =
             Self.table[symbol] ?? Self.table[name]
-            ?? (isMetadata || Self.prefixes.contains { name.hasPrefix($0) } ? .harmless : .unknown)
+            ?? (isMetadata || Self.lookups.contains { name.hasPrefix($0) }
+                ? .metadata : Self.prefixes.contains { name.hasPrefix($0) } ? .harmless : .unknown)
     }
 
     func reads(isARM: Bool) -> [`Object Code`.Location]? {
         let given = `Object Code`.Call.Convention.leading(isARM: isARM)
         switch self {
-        case .stops, .harmless, .allocation: return []
+        case .stops, .harmless, .metadata, .allocation: return []
         case .first: return [given.first]
         case .second: return [given.second]
         case .reallocation: return [given.first, given.second]
@@ -42,9 +44,12 @@ extension `Object Code`.Secret.Callee {
     private static let prefixes = [
         "swift_release", "swift_bridgeObjectRelease", "swift_isUniquelyReferenced", "swift_beginAccess", "swift_endAccess",
         "swift_dealloc", "swift_slowDealloc", "swift_setDeallocating", "swift_arrayDestroy", "swift_retain_x",
-        "swift_bridgeObjectRetain_x", "objc_release", "objc_retain_x", "swift_getObjectType", "swift_once",
-        "swift_stdlib_malloc_size", "malloc_size", "malloc_usable_size", "swift_getTypeByMangledName", "swift_getWitnessTable",
-        "swift_getGenericMetadata", "__swift_instantiate", "_swift_instantiate", "swift_unknownObjectRelease", "swift_errorRelease", "swift_willThrow", "swift_stackDealloc",
+        "swift_bridgeObjectRetain_x", "objc_release", "objc_retain_x", "swift_once",
+        "swift_stdlib_malloc_size", "malloc_size", "malloc_usable_size", "swift_getWitnessTable", "swift_unknownObjectRelease", "swift_errorRelease", "swift_willThrow", "swift_stackDealloc",
+    ]
+
+    private static let lookups = [
+        "swift_getObjectType", "swift_getTypeByMangledName", "swift_getGenericMetadata", "__swift_instantiate", "_swift_instantiate",
     ]
 
     private static let table: [String: Self] = {
@@ -52,11 +57,13 @@ extension `Object Code`.Secret.Callee {
         for name in [
             "swift_retain", "swift_retain_n", "swift_bridgeObjectRetain", "swift_bridgeObjectRetain_n", "swift_unknownObjectRetain",
             "swift_errorRetain", "objc_retain", "swift_retain_preservemost", "memset", "bzero", "__bzero", "__memset_chk",
+            "swift_dynamicCastClass",
         ] { table[name] = .first }
         for name in ["swift_initStackObject", "swift_initStaticObject"] { table[name] = .second }
         for name in [
             "swift_allocObject", "swift_task_alloc", "swift_slowAlloc", "swift_slowAllocTyped", "malloc", "calloc", "swift_allocBox", "swift_allocError",
             "$sSa28_allocateBufferUninitialized15minimumCapacitys016_ContiguousArrayB0VyxGSi_tFZ",
+            "$ss15ContiguousArrayV28_allocateBufferUninitialized15minimumCapacitys01_abD0VyxGSi_tFZ",
             "$ss27_allocateUninitializedArrayySayxG_BptBwlF",
         ] { table[name] = .allocation }
         table["realloc"] = .reallocation

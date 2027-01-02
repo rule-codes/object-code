@@ -26,8 +26,11 @@ extension `Object Code`.Program {
 
     var roots: [(entry: Entry, body: Body)] {
         images.enumerated().flatMap { index, image in
-            let functions = image.marks.filter { $0.value.contains { !$0.isRelease } }.keys.compactMap(image.unit.function(covering:))
-            return Set(functions.filter { $0.name.range(of: Self.mark) == nil }.map { owner(of: $0.start, in: index) }).sorted().compactMap { start in
+            let starts = image.marks.filter { $0.value.contains { !$0.isRelease } }.keys.compactMap { address -> UInt64? in
+                guard let function = image.unit.function(covering: address) else { return image.start(before: address) }
+                return function.name.range(of: Self.mark) == nil ? owner(of: function.start, in: index) : nil
+            }
+            return Set(starts).sorted().compactMap { start in
                 let entry = Entry(image: index, address: start)
                 return body(entry).map { (entry, $0) }
             }
@@ -35,31 +38,80 @@ extension `Object Code`.Program {
     }
 
     func callers(of callees: Set<Entry>) -> [(entry: Entry, body: Body)] {
+        Set(calls(to: callees).filter { !$0.isMark }.map({ $0.caller })).sorted { ($0.image, $0.address) < ($1.image, $1.address) }.compactMap { entry in
+            body(entry).map { (entry, $0) }
+        }
+    }
+
+    private func calls(to callees: Set<Entry>) -> [(caller: Entry, callee: Entry, site: Entry, isMark: Bool)] {
         images.enumerated().flatMap { index, image in
-            let callers = image.unit.sites.filter { site in
+            image.unit.sites.compactMap { site -> (caller: Entry, callee: Entry, site: Entry, isMark: Bool)? in
                 let target: `Object Code`.Target
                 switch site.target {
-                case .indirect: return false
+                case .indirect: return nil
                 case .address(let address): target = .address(address)
 
                 case .symbol(let name, let isLocal):
                     let local = isLocal ? image.unit.functions.first { $0.name == name }?.start : nil
                     target = local.map(`Object Code`.Target.address) ?? .symbol(name, 0)
                 }
-                let resolved = resolve(target, from: Entry(image: index, address: site.address))
-                return address(of: resolved.region, offset: resolved.offset).map(callees.contains) ?? false
-            }.map { image.unit.functions[$0.function] }
-            return Set(callers.filter { $0.name.range(of: Self.mark) == nil }.map { owner(of: $0.start, in: index) }).sorted().compactMap { start in
-                let entry = Entry(image: index, address: start)
-                return body(entry).map { (entry, $0) }
+                let at = Entry(image: index, address: site.address)
+                let resolved = resolve(target, from: at)
+                guard let callee = address(of: resolved.region, offset: resolved.offset), callees.contains(callee) else { return nil }
+                let caller = image.unit.functions[site.function]
+                return (Entry(image: index, address: owner(of: caller.start, in: index)), callee, at, caller.name.range(of: Self.mark) != nil)
             }
         }
+    }
+
+    func judged(by judges: Set<Entry>, of open: Set<Entry>) -> Set<Entry> {
+        let calls = Dictionary(grouping: calls(to: open), by: { $0.callee })
+        let other = reached(besides: Set(calls.values.joined().map({ $0.site })), of: open)
+        let reached = open.filter { !other.contains($0) && calls[$0]?.allSatisfy { judges.contains($0.caller) } == true }
+        var judged: Set<Entry> = []
+        var isStable = false
+        while !isStable {
+            isStable = true
+            for entry in reached where !judged.contains(entry) {
+                guard calls[entry]?.contains(where: { !open.contains($0.caller) || judged.contains($0.caller) }) == true else { continue }
+                judged.insert(entry)
+                isStable = false
+            }
+        }
+        return judged
+    }
+
+    private func reached(besides sites: Set<Entry>, of entries: Set<Entry>) -> Set<Entry> {
+        var reached: Set<Entry> = []
+        for (index, image) in images.enumerated() {
+            for (address, relocation) in image.relocations {
+                let targets: [Entry] =
+                    switch relocation.target {
+                    case .address(let target): [Entry(image: index, address: target), Entry(image: index, address: target &+ 4)]
+                    case .symbol(let name, _): [exports[name]].compactMap({ $0 })
+                    }
+                let named = targets.filter(entries.contains)
+                guard !named.isEmpty, !sites.contains(Entry(image: index, address: image.isARM ? address : address &- 1)) else { continue }
+                reached.formUnion(named)
+            }
+        }
+        for (index, held) in Dictionary(grouping: entries, by: { $0.image }) {
+            guard let transfers = images[index].transfers(to: Set(held.map({ $0.address }))) else {
+                reached.formUnion(held)
+                continue
+            }
+            for (address, target) in transfers where !sites.contains(Entry(image: index, address: address)) {
+                reached.insert(Entry(image: index, address: target))
+            }
+        }
+        return reached
     }
 
     private func owner(of start: UInt64, in image: Int) -> UInt64 { parts[image].owners[start] ?? start }
 
     func holds(_ address: UInt64, in entry: Entry) -> Bool {
-        images[entry.image].unit.function(covering: address).map { owner(of: $0.start, in: entry.image) } == entry.address
+        let image = images[entry.image]
+        return (image.unit.function(covering: address).map { owner(of: $0.start, in: entry.image) } ?? image.start(before: address)) == entry.address
     }
 
     func image(of entry: Entry) -> `Object Code`.Image { images[entry.image] }
@@ -72,8 +124,8 @@ extension `Object Code`.Program {
             guard section?.isCode == true else {
                 return (.section(entry.image, at: section?.start), Int64(bitPattern: address &- (section?.start ?? 0)))
             }
-            let start = image.unit.function(covering: address)?.start ?? section?.start
-            return (.code(entry.image, at: start), Int64(bitPattern: address &- (start ?? 0)))
+            let start = image.unit.function(covering: address)?.start ?? address
+            return (.code(entry.image, at: start), Int64(bitPattern: address &- start))
 
         case .symbol(let name, let addend):
             if let export = exports[name] {
@@ -108,7 +160,7 @@ extension `Object Code`.Program {
     private func body(_ entry: Entry) -> Body? {
         if let body = bodies[entry] { return body }
         let image = image(of: entry)
-        guard let function = image.unit.function(covering: entry.address), function.start == entry.address else { return nil }
+        guard let function = image.function(from: entry.address) else { return nil }
         let parts = parts[entry.image]
         var owners = [entry.address]
         var body = Body(function, resumed: parts.resumed[entry.address] ?? [], in: image)

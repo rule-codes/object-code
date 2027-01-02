@@ -33,7 +33,7 @@ extension `Object Code`.Decoder.ARM {
 
     private var isWide: Bool { bits(31, 1) == 1 }
 
-    private var target: `Object Code`.Target? { relocation.map(\.target) }
+    private var target: `Object Code`.Target? { relocation.map({ $0.target }) }
 
     private func destination(_ displacement: Int64) -> `Object Code`.Target {
         target ?? .address(address &+ UInt64(bitPattern: displacement))
@@ -92,7 +92,13 @@ extension `Object Code`.Decoder.ARM {
             if bits(29, 2) == 2, let mask, mask > 0, mask & (mask &+ 1) == 0 {
                 effects.append(.flip(into, general(5), mask))
             } else {
-                effects.append(isWide && bits(29, 2) != 2 ? .mask(into, [general(5)]) : .mix(into, [general(5)]))
+                let isCommon = bits(29, 2) == 0 || isTest
+                effects.append(
+                    !isWide || bits(29, 2) == 2
+                        ? .mix(into, [general(5)])
+                        : isCommon
+                            ? .common(into, [general(5)], mask: kept.map(Int64.init(bitPattern:)) ?? -1) : .mask(into, [general(5)])
+                )
             }
             if bits(29, 2) == 0 || isTest, let mask, mask < `Object Code`.Bound.largest { effects.append(.bound(into, mask + 1)) }
 
@@ -112,13 +118,14 @@ extension `Object Code`.Decoder.ARM {
         }
     }
 
-    private var mask: Int64? {
+    private var mask: Int64? { kept.flatMap(Int64.init(exactly:)) }
+
+    private var kept: UInt64? {
         let (rotation, last, size) = (bits(16, 6), bits(10, 6), isWide ? 64 : 32)
         guard bits(22, 1) == bits(31, 1), rotation < size, last < size - 1 else { return nil }
         let ones = UInt64(1) << (last + 1) &- 1
         let turned = rotation == 0 ? ones : ones >> rotation | ones << (size - rotation)
-        let value = isWide ? turned : turned & 0xFFFF_FFFF
-        return Int64(exactly: value)
+        return isWide ? turned : turned & 0xFFFF_FFFF
     }
 
     private mutating func bitfield() {
@@ -142,7 +149,8 @@ extension `Object Code`.Decoder.ARM {
         case (0b100, _) where bits(26, 3) == 0b101: control = .call(destination(signed(0, 26) << 2))
 
         case (0b001, 0b10100), (0b101, 0b10100), (0b001, 0b10101), (0b101, 0b10101):
-            control = .branch(destination(signed(5, 19) << 2), on: [general(0)])
+            if isWide { effects.append(.test(general(0))) }
+            control = .branch(destination(signed(5, 19) << 2), on: [general(0)], when: isWide ? bits(24, 1) == 0 ? .equal : .different : nil)
 
         case (0b001, 0b10110), (0b101, 0b10110), (0b001, 0b10111), (0b101, 0b10111):
             control = .branch(destination(signed(5, 14) << 2), on: [general(0)])
@@ -183,6 +191,8 @@ extension `Object Code`.Decoder.ARM {
                 effects.append(.invert(general(0), general(16)))
             } else if operation == 2, bits(21, 1) == 0, inputs[0] == inputs[1], bits(10, 6) == 0 {
                 effects.append(.constant(general(0), 0))
+            } else if isWide, operation == 0 || operation == 3, bits(21, 1) == 0, bits(10, 6) == 0 {
+                effects.append(.common(general(0), inputs, mask: -1))
             } else {
                 effects.append(isWide && operation != 2 ? .mask(general(0), inputs) : .mix(general(0), inputs))
             }
@@ -579,7 +589,7 @@ extension `Object Code`.Decoder.ARM {
             effects +=
                 isLoad
                 ? `Object Code`.Decoder.gathered(from: `Object Code`.Address(base: base), width: Int(count) << scale)
-                : [.mix(.scratch, held.flatMap(\.all))]
+                : [.mix(.scratch, held.flatMap({ $0.all }))]
         }
         for (position, lanes) in held.enumerated() {
             let place = `Object Code`.Address(base: base, displacement: Int64(position) << scale)

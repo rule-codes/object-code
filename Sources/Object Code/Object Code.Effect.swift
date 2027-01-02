@@ -4,6 +4,7 @@ extension `Object Code` {
         case move(Location, Location)
         case offset(Location, Location, Int64)
         case mask(Location, [Location])
+        case common(Location, [Location], mask: Int64)
         case sum(Location, Location, Location)
         case difference(Location, Location, Location)
         case mix(Location, [Location])
@@ -38,7 +39,7 @@ extension `Object Code`.Effect {
             .extend(_, let from, _, _):
             [from]
 
-        case .mask(_, let from), .mix(_, let from), .time(let from), .unknown(let from): from
+        case .mask(_, let from), .common(_, let from, _), .mix(_, let from), .time(let from), .unknown(let from): from
         case .sum(_, let left, let right), .difference(_, let left, let right): [left, right]
         case .choose(_, let from, let conditions): from + conditions
         case .select(let into, let from, _): [into, from, .flags]
@@ -50,7 +51,7 @@ extension `Object Code`.Effect {
 
     var writes: [`Object Code`.Location] {
         switch self {
-        case .constant(let into, _), .move(let into, _), .offset(let into, _, _), .mask(let into, _), .sum(let into, _, _),
+        case .constant(let into, _), .move(let into, _), .offset(let into, _, _), .mask(let into, _), .common(let into, _, _), .sum(let into, _, _),
             .difference(let into, _, _), .narrow(let into, _), .byte(let into, _), .insert(let into, _), .scale(let into, _, _), .extent(let into, _, _),
             .extend(let into, _, _, _), .mix(let into, _), .choose(let into, _, _), .address(let into, _),
             .select(let into, _, _), .flip(let into, _, _), .invert(let into, _):

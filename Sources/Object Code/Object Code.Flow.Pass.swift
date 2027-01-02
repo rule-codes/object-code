@@ -11,6 +11,7 @@ extension `Object Code`.Flow {
         var state: `Object Code`.State
         var result = Summary()
         var compared: (location: `Object Code`.Location, limit: Int64)?
+        var isZero: `Object Code`.Location?
         var isLeaving = false
         var ordered: (left: `Object Code`.Location, right: `Object Code`.Location)?
         var refined: [UInt64: (location: `Object Code`.Location, condition: `Object Code`.Condition, limit: Int64, isLoop: Bool)] = [:]
@@ -45,6 +46,7 @@ extension `Object Code`.Flow.Pass {
             pending.remove(start)
             state = held
             compared = nil
+            isZero = nil
             ordered = nil
             var isLive = true
             while isLive, flow.steps < flow.limit, !flow.isFull, let instruction = rest.popFirst() {
@@ -117,7 +119,9 @@ extension `Object Code`.Flow.Pass {
                 report(isTrap ? .trap : .branch, at: instruction.address)
             }
             if let inside {
-                if let compared, let condition {
+                if let isZero, let condition, condition == .equal || condition == .different {
+                    refined[condition == .equal ? inside : instruction.next] = (isZero, .equal, 0, false)
+                } else if let compared, let condition {
                     for (successor, kept) in [(inside, condition), (instruction.next, condition.opposite)] {
                         let isLoop = loops[successor]?.members.contains(instruction.address) == true
                         refined[successor] = (compared.location, kept, compared.limit, isLoop)
@@ -287,8 +291,15 @@ extension `Object Code`.Flow.Pass {
 
     private func isSecret(_ locations: [`Object Code`.Location]) -> Bool { locations.contains { state[$0].isSecret } }
 
+    private func masked(_ from: [`Object Code`.Location]) -> `Object Code`.Value {
+        var value = `Object Code`.Value(isSecret: isSecret(from), isLost: from.contains { state[$0].isLost })
+        for location in from { for place in state[location].places { value.insert(place) } }
+        return value
+    }
+
     private mutating func apply(_ effect: `Object Code`.Effect, at address: UInt64) {
         if let location = compared?.location, effect.writes.contains(location) || effect.writes.contains(.flags) { compared = nil }
+        if let location = isZero, effect.writes.contains(location) || effect.writes.contains(.flags) { isZero = nil }
         if let held = ordered, effect.writes.contains(.flags) || effect.writes.contains(held.left) || effect.writes.contains(held.right) {
             if case .select = effect {} else { ordered = nil }
         }
@@ -297,9 +308,15 @@ extension `Object Code`.Flow.Pass {
         case .move(let into, let from): state[into] = state[from]
         case .offset(let into, let from, let distance): state[into] = `Object Code`.State.offset(state[from], by: distance)
 
-        case .mask(let into, let from):
-            var value = `Object Code`.Value(isSecret: isSecret(from), isLost: from.contains { state[$0].isLost })
-            for location in from { for place in state[location].places { value.insert(place) } }
+        case .mask(let into, let from): state[into] = masked(from)
+
+        case .common(let into, let from, let mask):
+            var value = masked(from)
+            let bound = from.reduce(Int64?.none) { least, location in state[location].bound.map { min($0, least ?? $0) } ?? least }
+            if value.places.isEmpty, !value.isLost, let bound {
+                let step = 0 &- mask
+                value.limit = step > 0 && step & (step - 1) == 0 ? (bound - 1) & mask + 1 : bound
+            }
             state[into] = value
 
         case .sum(let into, let left, let right): add(into, left, right, at: address)
@@ -376,7 +393,7 @@ extension `Object Code`.Flow.Pass {
             }
 
         case .compare(let location, let limit): compared = (location, limit)
-        case .test: break
+        case .test(let location): isZero = location
 
         case .order(let location, let other):
             ordered = (location, other)
@@ -454,6 +471,7 @@ extension `Object Code`.Flow.Pass {
         if value.isSecret { report(.branch, at: address) }
         let candidates = value.places.compactMap(candidate)
         guard !candidates.isEmpty, candidates.count == value.places.count, candidates.count <= Self.candidates else {
+            result.given.formUnion(value.places.filter { $0.region.isFromCaller })
             return unfollowed(.unknown(.indirect), at: address)
         }
         let held = state
@@ -463,6 +481,7 @@ extension `Object Code`.Flow.Pass {
             let isReturning =
                 switch candidate {
                 case .external(let name): external(name, at: address)
+                case .destroyer: external("swift_release", at: address)
                 case .followed(let entry, let body): call((entry, body), at: address, isTail: isTail)
                 }
             guard isReturning else { continue }
@@ -477,11 +496,13 @@ extension `Object Code`.Flow.Pass {
 
     private enum Candidate {
         case external(String)
+        case destroyer
         case followed(`Object Code`.Program.Entry, `Object Code`.Program.Body)
     }
 
     private func candidate(_ place: `Object Code`.Place) -> Candidate? {
         guard place.isExact else { return nil }
+        if place.region.isDestroyer, place.offset == 0 { return .destroyer }
         if case .symbol(let name) = place.region.kind, place.offset == 0 { return .external(name) }
         return flow.program.callee(at: place.region, offset: place.offset).map { .followed($0.entry, $0.body) }
     }
@@ -513,6 +534,10 @@ extension `Object Code`.Flow.Pass {
             let isCustom = symbol.range(of: "_x") != nil
             if !isCustom { clobber() }
 
+        case .metadata:
+            clobber()
+            state[result] = `Object Code`.Value(`Object Code`.Place(region: .metadata, offset: 0, isExact: true))
+
         case .first:
             clobber()
             state[result] = first
@@ -524,6 +549,7 @@ extension `Object Code`.Flow.Pass {
         case .allocation:
             clobber()
             let fresh = `Object Code`.Place(region: .allocation(address), offset: 0, isExact: true)
+            state.renew(fresh.region)
             state[result] = `Object Code`.Value(fresh)
             state[other] = `Object Code`.Value(fresh)
 
@@ -535,8 +561,9 @@ extension `Object Code`.Flow.Pass {
             state[result] = first
 
         case .reallocation:
+            state.renew(.allocation(address))
             let fresh = `Object Code`.Value(`Object Code`.Place(region: .allocation(address), offset: 0, isExact: true))
-            copy(first, to: fresh, count: nil)
+            copy(state[given.first], to: fresh, count: nil)
             clobber()
             state[result] = fresh
 
@@ -607,9 +634,9 @@ extension `Object Code`.Flow.Pass {
         isTail: Bool
     ) -> Bool {
         guard let (entry, body) = callee else { return unfollowed(.unknown(.indirect), at: address) }
-        if `Object Code`.Secret.Callee(body.function.name) == .harmless {
-            clobber()
-            return true
+        switch `Object Code`.Secret.Callee(body.function.name) {
+        case .harmless, .metadata: return external(body.function.name, at: address)
+        default: break
         }
         let error = `Object Code`.Call.Convention.error(isARM: isARM)
         let inputs = flow.program.inputs(entry, body)
@@ -628,6 +655,9 @@ extension `Object Code`.Flow.Pass {
         if summary.isCut { return flow.isFull ? false : unfollowed(.unknown(.depth), at: address) }
         for (place, width) in passed.demands { demand(place, width: width) }
         result.findings.formUnion(summary.findings)
+        for place in summary.given {
+            result.given.formUnion(passed.returned(`Object Code`.Value(place), from: address).places.filter { $0.region.isFromCaller })
+        }
         result.lowest = min(result.lowest, summary.lowest)
         guard let exit = summary.exit else { return false }
         for (region, content) in exit.memory {

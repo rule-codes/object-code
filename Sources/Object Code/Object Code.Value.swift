@@ -52,6 +52,24 @@ extension `Object Code`.Value {
         return constant >= 0 && constant < `Object Code`.Bound.largest ? constant + 1 : nil
     }
 
+    var unbounded: Self {
+        var value = self
+        value.constant = nil
+        value.limit = nil
+        value.least = nil
+        value.symbol = nil
+        value.room = nil
+        value.floor = nil
+        return value
+    }
+
+    var widened: Self {
+        var value = unbounded
+        value.places = []
+        for place in places { value.insert(place.widened) }
+        return value
+    }
+
     func joined(_ other: Self, limits: [Int64] = []) -> Self {
         guard self != other else { return self }
         var value = self
