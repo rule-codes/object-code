@@ -67,7 +67,10 @@ extension `Object Code`.Program {
     func resolve(_ target: `Object Code`.Target, from entry: Entry) -> (region: `Object Code`.Region, offset: Int64) {
         switch target {
         case .address(let address):
-            let start = image(of: entry).section(at: address)?.start
+            let image = image(of: entry)
+            let section = image.section(at: address)
+            let function = section?.isCode == true ? image.unit.function(covering: address)?.start : nil
+            let start = function ?? section?.start
             return (.section(entry.image, at: start), Int64(bitPattern: address &- (start ?? 0)))
 
         case .symbol(let name, let addend):

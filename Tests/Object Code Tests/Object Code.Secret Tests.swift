@@ -289,3 +289,22 @@ extension `Object Code.Secret Tests`.Test.`Edge Case` {
         #expect(try `Object Code`.Secret.verdicts(reading: [(label: "f.o", bytes: object)]).isEmpty)
     }
 }
+
+extension `Object Code.Secret Tests`.Test.Unit {
+    @Test(arguments: [`Object Code.Secret Fixture`.chosenELFAMD64, `Object Code.Secret Fixture`.chosenELFAArch64])
+    func `a call through a pointer that holds one of a few functions is followed into each`(object: [UInt8]) throws {
+        let repaired = try `Object Code.Secret Tests`.verdict("chosen_repaired", in: object)
+        #expect(repaired.isClean, "\(repaired.findings)")
+        let leak = try `Object Code.Secret Tests`.verdict("chosen_leak", in: object)
+        #expect(leak.findings.map(\.kind) == [.branch])
+        #expect(leak.findings.first?.function == "odd")
+    }
+
+    @Test(arguments: [`Object Code.Secret Fixture`.spawnedELFAMD64, `Object Code.Secret Fixture`.spawnedELFAArch64])
+    func `a new task is followed, and a secret it is not given is no finding`(object: [UInt8]) throws {
+        let repaired = try `Object Code.Secret Tests`.verdict("$s1F15beside_repairedys6UInt64VAD_ADtYaF", in: object)
+        #expect(repaired.isClean, "\(repaired.findings)")
+        let leak = try `Object Code.Secret Tests`.verdict("$s1F11beside_leakys6UInt64VAD_ADtYaF", in: object)
+        #expect(leak.findings.map(\.kind) == [.branch])
+    }
+}

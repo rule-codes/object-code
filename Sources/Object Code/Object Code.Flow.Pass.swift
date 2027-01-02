@@ -452,11 +452,38 @@ extension `Object Code`.Flow.Pass {
 
     mutating func call(_ value: `Object Code`.Value, at address: UInt64, isTail: Bool) -> Bool {
         if value.isSecret { report(.branch, at: address) }
-        guard value.places.count == 1, let place = value.places.first, place.isExact else {
+        let candidates = value.places.compactMap(candidate)
+        guard !candidates.isEmpty, candidates.count == value.places.count, candidates.count <= Self.candidates else {
             return unfollowed(.unknown(.indirect), at: address)
         }
-        if case .symbol(let name) = place.region.kind, place.offset == 0 { return external(name, at: address) }
-        return call(flow.program.callee(at: place.region, offset: place.offset), at: address, isTail: isTail)
+        let held = state
+        var returned: `Object Code`.State?
+        for candidate in candidates {
+            state = held
+            let isReturning =
+                switch candidate {
+                case .external(let name): external(name, at: address)
+                case .followed(let entry, let body): call((entry, body), at: address, isTail: isTail)
+                }
+            guard isReturning else { continue }
+            if returned == nil { returned = state } else { _ = returned?.join(state) }
+        }
+        guard let returned else { return false }
+        state = returned
+        return true
+    }
+
+    private static var candidates: Int { 4 }
+
+    private enum Candidate {
+        case external(String)
+        case followed(`Object Code`.Program.Entry, `Object Code`.Program.Body)
+    }
+
+    private func candidate(_ place: `Object Code`.Place) -> Candidate? {
+        guard place.isExact else { return nil }
+        if case .symbol(let name) = place.region.kind, place.offset == 0 { return .external(name) }
+        return flow.program.callee(at: place.region, offset: place.offset).map { .followed($0.entry, $0.body) }
     }
 
     private var arguments: [`Object Code`.Location] { `Object Code`.Call.Convention.passed(isARM: isARM) }
@@ -519,9 +546,35 @@ extension `Object Code`.Flow.Pass {
             clobber()
             state[result].isSecret = isSecret
 
+        case .spawn: spawn(symbol, at: address)
         case .unknown: return unfollowed(.unknown(.call(symbol)), at: address)
         }
         return true
+    }
+
+    private mutating func spawn(_ symbol: String, at address: UInt64) {
+        let task = `Object Code`.Call.Convention.task(isARM: isARM)
+        let (captured, result) = (state[task.captures], state[task.result])
+        guard let callee = started(state[task.body]) else {
+            let isUntraced = captured.places.isEmpty && captured.constant == nil
+            let isHeld = state.memory.contains { region, content in content.isSecret && (region.isGlobal || isUntraced) }
+            if reachesSecret(captured) || isHeld { report(.unknown(.call(symbol)), at: address) }
+            return clobber()
+        }
+        clobber()
+        state[`Object Code`.Call.Convention.leading(isARM: isARM).first] = result
+        state[`Object Code`.Call.Convention.receiver(isARM: isARM)] = captured
+        _ = call(callee, at: address, isTail: false)
+        clobber()
+    }
+
+    private func started(_ record: `Object Code`.Value) -> (entry: `Object Code`.Program.Entry, body: `Object Code`.Program.Body)? {
+        guard record.places.count == 1, let place = record.places.first, place.isExact,
+            let entry = flow.program.address(of: place.region, offset: place.offset),
+            let relocation = flow.program.image(of: entry).relocations[entry.address]
+        else { return nil }
+        let resolved = flow.program.resolve(relocation.target, from: entry)
+        return flow.program.callee(at: resolved.region, offset: resolved.offset)
     }
 
     private mutating func copy(_ source: `Object Code`.Value, to target: `Object Code`.Value, count: Int64?) {
