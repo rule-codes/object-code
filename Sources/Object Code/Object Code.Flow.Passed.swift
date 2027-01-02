@@ -97,7 +97,7 @@ extension `Object Code`.Flow.Passed {
                 copy.spread(passed(rest, at: `Object Code`.Place.lowest), from: from)
             }
         }
-        if !copy.cells.isEmpty || copy.rest != nil { state.memory[region] = copy }
+        if !copy.cells.isEmpty || copy.rest != nil { state.memory[region] = copy.covered }
         return further
     }
 }
@@ -117,7 +117,7 @@ extension `Object Code`.Flow.Passed {
             copy.region = .allocation(site, from: address)
             return [copy]
 
-        case .section, .symbol: return [place]
+        case .section, .code, .symbol: return [place]
 
         case .loaded(let parent, let offset):
             let held = origins.held[place.region] ?? origin(of: place.region, at: offset, in: parent, from: address)
@@ -137,7 +137,7 @@ extension `Object Code`.Flow.Passed {
     }
 
     private func further(from places: [`Object Code`.Place]) -> [`Object Code`.Place] {
-        let regions = Set(places.map(\.region))
+        let regions = Set(places.map({ $0.region }))
         return caller.reach(`Object Code`.Value(places: places)).places.filter { !regions.contains($0.region) }
     }
 
@@ -146,7 +146,7 @@ extension `Object Code`.Flow.Passed {
         guard parent == .frame else {
             return original(`Object Code`.Place(region: parent, offset: isExact ? offset : 0, isExact: isExact), from: address)
         }
-        return [stack].compactMap(\.self).map { `Object Code`.Place(region: .frame, offset: $0 &+ (isExact ? offset : 0), isExact: isExact) }
+        return [stack].compactMap({ $0 }).map { `Object Code`.Place(region: .frame, offset: $0 &+ (isExact ? offset : 0), isExact: isExact) }
     }
 
     private func isKept(_ place: `Object Code`.Place, from address: UInt64) -> Bool {
@@ -174,7 +174,7 @@ extension `Object Code`.Flow.Passed {
         let isReplaced = !region.isAllocation && targets.count == 1
         let cells = content.cells.map { (offset: $0.key, value: returned($0.value, from: address)) }
         let rest = content.rest.map { returned($0, from: address) }
-        for target in targets {
+        for target in targets where target.region.isWritable {
             var merged = state.memory[target.region] ?? `Object Code`.Content()
             for (offset, value) in cells {
                 let moved = target.moved(by: offset)

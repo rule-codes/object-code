@@ -69,9 +69,11 @@ extension `Object Code`.Program {
         case .address(let address):
             let image = image(of: entry)
             let section = image.section(at: address)
-            let function = section?.isCode == true ? image.unit.function(covering: address)?.start : nil
-            let start = function ?? section?.start
-            return (.section(entry.image, at: start), Int64(bitPattern: address &- (start ?? 0)))
+            guard section?.isCode == true else {
+                return (.section(entry.image, at: section?.start), Int64(bitPattern: address &- (section?.start ?? 0)))
+            }
+            let start = image.unit.function(covering: address)?.start ?? section?.start
+            return (.code(entry.image, at: start), Int64(bitPattern: address &- (start ?? 0)))
 
         case .symbol(let name, let addend):
             if let export = exports[name] {
@@ -82,8 +84,12 @@ extension `Object Code`.Program {
     }
 
     func address(of region: `Object Code`.Region, offset: Int64) -> Entry? {
-        guard case .section(let image, let start?) = region.kind else { return nil }
-        return Entry(image: image, address: start &+ UInt64(bitPattern: offset))
+        switch region.kind {
+        case .section(let image, let start?), .code(let image, let start?):
+            return Entry(image: image, address: start &+ UInt64(bitPattern: offset))
+
+        default: return nil
+        }
     }
 
     func leads(to place: `Object Code`.Place) -> Bool {

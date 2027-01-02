@@ -7,7 +7,7 @@ extension `Object Code` {
 }
 
 extension `Object Code`.Content {
-    var isSecret: Bool { rest?.isSecret == true || cells.values.contains(where: \.isSecret) }
+    var isSecret: Bool { rest?.isSecret == true || cells.values.contains(where: { $0.isSecret }) }
 
     mutating func spread(_ value: `Object Code`.Value, from offset: Int64) {
         let start = min(max(offset, `Object Code`.Place.lowest), `Object Code`.Place.end)
@@ -36,6 +36,13 @@ extension `Object Code`.Content {
     func holds(_ offset: Int64) -> Bool { cells[offset] != nil || covers(offset) != nil }
 
     func covers(_ offset: Int64) -> `Object Code`.Value? { offset >= from ? rest : nil }
+
+    var covered: Self {
+        guard let rest else { return self }
+        var content = self
+        content.cells = cells.filter { offset, value in offset < from || rest.joined(value) != rest }
+        return content
+    }
 
     func joined(_ other: Self, in region: `Object Code`.Region) -> Self {
         guard self != other else { return self }

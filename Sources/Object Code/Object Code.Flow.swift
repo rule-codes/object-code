@@ -39,9 +39,15 @@ extension `Object Code`.Flow {
     }
 
     func key(_ entry: `Object Code`.Program.Entry, _ given: `Object Code`.State) -> Key {
-        let state = given.unnamed()
-        let holdsSecret = state.registers.contains(where: \.isSecret) || state.memory.values.contains(where: \.isSecret)
+        var state = given.unnamed()
+        let holdsSecret = state.holdsSecret
         let widening = Widening(entry: entry, holdsSecret: holdsSecret)
+        let outer = active.lazy.filter { $0.key.entry == entry && $0.key.state.holdsSecret == holdsSecret }.max { $0.value.depth < $1.value.depth }
+        if let outer {
+            var joined = outer.key.state
+            _ = joined.join(state)
+            state = joined
+        }
         if let held = widened[widening] {
             var joined = held
             _ = joined.join(state)
@@ -72,7 +78,7 @@ extension `Object Code`.Flow {
             }
         let escapes = summary.exit.map { exit in
             body.results(isARM: isARM).contains { exit[$0].isSecret || exit.reach(exit[$0]).isSecret }
-                || exit.memory.values.contains(where: \.isSecret)
+                || exit.memory.values.contains(where: { $0.isSecret })
         }
         return `Object Code`.Secret.Verdict(
             function: function.name,

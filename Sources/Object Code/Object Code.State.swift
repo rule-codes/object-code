@@ -8,6 +8,8 @@ extension `Object Code` {
 extension `Object Code`.State {
     var size: Int { memory.values.reduce(registers.count) { $0 &+ $1.cells.count &+ 1 } }
 
+    var holdsSecret: Bool { registers.contains(where: { $0.isSecret }) || memory.values.contains(where: { $0.isSecret }) }
+
     private static let open = `Object Code`.Location.all.map { $0 == .zero ? `Object Code`.Value(constant: 0) : .open }
 
     subscript(location: `Object Code`.Location) -> `Object Code`.Value {
@@ -227,7 +229,7 @@ extension `Object Code`.State {
     private static func low(_ width: Int) -> UInt8 { UInt8(truncatingIfNeeded: (UInt32(1) << UInt32(min(width, 8))) &- 1) }
 
     mutating func write(_ value: `Object Code`.Value, to place: `Object Code`.Place, width: Int, isAlone: Bool) {
-        guard place.region != .emptyArray else { return }
+        guard place.region.isWritable else { return }
         var content = memory[place.region] ?? `Object Code`.Content()
         defer { memory[place.region] = content }
         guard place.isExact else {
@@ -266,6 +268,7 @@ extension `Object Code`.State {
     static let counted: Int64 = 1024
 
     mutating func mark(_ place: `Object Code`.Place, count: Int64) {
+        guard place.region.isWritable else { return }
         var content = memory[place.region] ?? `Object Code`.Content()
         let end = place.offset &+ count
         for first in stride(from: place.offset & ~7, to: end, by: 8) {
@@ -277,6 +280,7 @@ extension `Object Code`.State {
     }
 
     mutating func expose(_ place: `Object Code`.Place, isSecret: Bool) {
+        guard place.region.isWritable else { return }
         var content = memory[place.region] ?? `Object Code`.Content()
         if isSecret {
             content.spread(`Object Code`.Value(isSecret: true), from: place.offset)
@@ -298,9 +302,9 @@ extension `Object Code`.State {
             seen[place.region] = from
             places.append(`Object Code`.Place(region: place.region, offset: from, isExact: false))
             guard let content = memory[place.region] else { continue }
-            let held = content.cells.filter { $0.key >= from & ~7 }.map(\.value) + (content.rest.map { [$0] } ?? [])
-            isSecret = isSecret || held.contains(where: \.isSecret)
-            pending += held.flatMap(\.places)
+            let held = content.cells.filter { $0.key >= from & ~7 }.map({ $0.value }) + (content.rest.map { [$0] } ?? [])
+            isSecret = isSecret || held.contains(where: { $0.isSecret })
+            pending += held.flatMap({ $0.places })
         }
         return (isSecret, places)
     }
@@ -333,10 +337,10 @@ extension `Object Code`.State {
     func trimmed(to results: [`Object Code`.Location]) -> Self {
         var state = Self()
         for location in results { state[location] = self[location] }
-        var pending = results.flatMap { self[$0].places.map(\.region) }
+        var pending = results.flatMap { self[$0].places.map({ $0.region }) }
         for region in memory.keys {
             switch region.kind {
-            case .entry, .loaded, .section, .symbol: pending.append(region)
+            case .entry, .loaded, .section, .code, .symbol: pending.append(region)
             case .frame, .allocation: break
             }
         }
@@ -344,7 +348,7 @@ extension `Object Code`.State {
         while let region = pending.popLast() {
             guard seen.insert(region).inserted, let content = memory[region] else { continue }
             state.memory[region] = content
-            pending += content.cells.values.flatMap { $0.places.map(\.region) } + (content.rest?.places.map(\.region) ?? [])
+            pending += content.cells.values.flatMap { $0.places.map({ $0.region }) } + (content.rest?.places.map({ $0.region }) ?? [])
         }
         return state.unnamed()
     }

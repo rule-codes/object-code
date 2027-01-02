@@ -689,8 +689,7 @@ extension `Object Code`.Flow.Pass {
     }
 
     mutating func lose(at address: UInt64) {
-        let holdsSecret = state.registers.contains(where: \.isSecret) || state.memory.values.contains(where: \.isSecret)
-        if holdsSecret { report(.unknown(.indirect), at: address) }
+        if state.holdsSecret { report(.unknown(.indirect), at: address) }
     }
 
     mutating func depart(at address: UInt64, isOutside: Bool, calling call: (inout Self) -> Bool) -> [UInt64] {

@@ -23,11 +23,14 @@ extension `Object Code`.Region {
     static func entry(_ location: `Object Code`.Location) -> Self { Self(.entry(location)) }
     static func allocation(_ site: UInt64, from caller: UInt64? = nil) -> Self { Self(.allocation(site, from: caller)) }
     static func section(_ image: Int, at start: UInt64?) -> Self { Self(.section(image, at: start)) }
+    static func code(_ image: Int, at start: UInt64?) -> Self { Self(.code(image, at: start)) }
     static func symbol(_ name: String) -> Self { Self(.symbol(name)) }
 
     var isAllocation: Bool { if case .allocation = kind { true } else { false } }
 
     var isOwn: Bool { self == .frame || self == .emptyArray || isAllocation }
+
+    var isWritable: Bool { if case .code = kind { false } else { self != .emptyArray } }
 
     var isContext: Bool { self == Self.entry(.general(14)) || self == Self.entry(.general(22)) }
 
@@ -44,7 +47,7 @@ extension `Object Code`.Region {
 
     var isGlobal: Bool {
         switch kind {
-        case .section, .symbol: true
+        case .section, .code, .symbol: true
         default: false
         }
     }

@@ -318,3 +318,30 @@ extension `Object Code.Secret Tests`.Test.Unit {
         #expect(try `Object Code.Secret Tests`.verdict("chosen_leak", in: object).findings.map(\.kind) == [.branch])
     }
 }
+
+extension `Object Code.Secret Tests`.Test.Unit {
+    @Test(arguments: [`Object Code.Secret Fixture`.heldELFAMD64, `Object Code.Secret Fixture`.heldELFAArch64])
+    func `a secret stored through a pointer that may lead to code or the empty array does not stay there`(object: [UInt8]) throws {
+        for function in ["empty", "code"] {
+            let repaired = try `Object Code.Secret Tests`.verdict(function + "_repaired", in: object)
+            #expect(repaired.isClean, "\(function): \(repaired.findings)")
+            #expect(try `Object Code.Secret Tests`.verdict(function + "_leak", in: object).findings.map(\.kind) == [.branch], "\(function)")
+        }
+    }
+
+    @Test(
+        arguments: [
+            ("turn", 10_000, 4_000_000), ("spread", 20_000_000, 700),
+        ],
+        [`Object Code.Secret Fixture`.heldELFAMD64, `Object Code.Secret Fixture`.heldELFAArch64]
+    )
+    func `a recursive function and memory that holds one secret throughout stay within a small limit`(
+        work: (function: String, steps: Int, bound: Int),
+        object: [UInt8]
+    ) throws {
+        let verdicts = try `Object Code`.Secret.verdicts(reading: [(label: "held.o", bytes: object)], steps: work.steps, bound: work.bound)
+        let repaired = try #require(verdicts.first { $0.function == work.function + "_repaired" })
+        #expect(repaired.isClean, "\(repaired.findings)")
+        #expect(verdicts.first { $0.function == work.function + "_leak" }?.findings.map(\.kind) == [.branch])
+    }
+}
